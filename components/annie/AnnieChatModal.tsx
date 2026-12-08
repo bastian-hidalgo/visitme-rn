@@ -852,6 +852,7 @@ const styles = StyleSheet.create({
   },
   assistantRow: {
     alignItems: "flex-start",
+    width: "100%",
     maxWidth: "92%",
   },
   assistantBubble: {

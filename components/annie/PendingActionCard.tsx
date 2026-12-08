@@ -208,6 +208,8 @@ export function PendingActionCard({
 
 const styles = StyleSheet.create({
   card: {
+    width: "100%",
+    alignSelf: "stretch",
     marginTop: 8,
     borderRadius: 16,
     borderWidth: 1,
@@ -226,14 +228,17 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     marginTop: 1,
+    flexShrink: 0,
   },
   headerTextWrap: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   title: {
     fontFamily: VisitmeFonts.bold,
     fontSize: 13.5,
+    lineHeight: 18,
   },
   summary: {
     fontFamily: VisitmeFonts.regular,
@@ -256,12 +261,16 @@ const styles = StyleSheet.create({
   detailKey: {
     fontFamily: VisitmeFonts.medium,
     fontSize: 12,
+    lineHeight: 17,
     minWidth: 68,
+    flexShrink: 0,
   },
   detailValue: {
     fontFamily: VisitmeFonts.semibold,
     fontSize: 12.5,
+    lineHeight: 17,
     flex: 1,
+    minWidth: 0,
     textAlign: "right",
   },
   actionsRow: {
@@ -280,6 +289,7 @@ const styles = StyleSheet.create({
   secondaryBtnText: {
     fontFamily: VisitmeFonts.semibold,
     fontSize: 13,
+    textAlign: "center",
   },
   primaryBtn: {
     flex: 1,
@@ -293,6 +303,7 @@ const styles = StyleSheet.create({
     fontFamily: VisitmeFonts.bold,
     fontSize: 13,
     color: "#FFFFFF",
+    textAlign: "center",
   },
   statusRow: {
     flexDirection: "row",
@@ -306,5 +317,6 @@ const styles = StyleSheet.create({
     fontFamily: VisitmeFonts.semibold,
     fontSize: 12.5,
     flex: 1,
+    minWidth: 0,
   },
 });
