@@ -1,10 +1,21 @@
 import { ResidentProvider } from "@/components/contexts/ResidentContext";
 import {
+  Fraunces_500Medium_Italic,
+} from "@expo-google-fonts/fraunces";
+import {
+  PlusJakartaSans_400Regular,
+  PlusJakartaSans_500Medium,
+  PlusJakartaSans_600SemiBold,
+  PlusJakartaSans_700Bold,
+  PlusJakartaSans_800ExtraBold,
+} from "@expo-google-fonts/plus-jakarta-sans";
+import {
   DarkTheme,
   DefaultTheme,
   ThemeProvider,
 } from "@react-navigation/native";
-import { Stack, usePathname, useRouter } from "expo-router";
+import { useFonts } from "expo-font";
+import { Stack, usePathname } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import "react-native-reanimated";
@@ -15,9 +26,7 @@ import { AppProviders } from "@/providers/AppProviders";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ConsentGateModal } from "@/components/privacy/ConsentGateModal";
 import { useUser } from "@/providers/user-provider";
-import QuickAccess from "@/components/resident/QuickAccess";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { AppState, StyleSheet, View } from "react-native";
+import { AppState } from "react-native";
 import { useEffect } from "react";
 
 import { supabase } from "@/lib/supabase";
@@ -74,8 +83,14 @@ function ChatForegroundNotificationListener({
 function RootNavigation() {
   const colorScheme = useColorScheme();
   const pathname = usePathname();
-  const router = useRouter();
-  const insets = useSafeAreaInsets();
+  useFonts({
+    PlusJakartaSans_400Regular,
+    PlusJakartaSans_500Medium,
+    PlusJakartaSans_600SemiBold,
+    PlusJakartaSans_700Bold,
+    PlusJakartaSans_800ExtraBold,
+    Fraunces_500Medium_Italic,
+  });
 
   const {
     session,
@@ -89,49 +104,6 @@ function RootNavigation() {
     logout,
   } = useUser();
 
-  const isActiveConversation = pathname.startsWith("/chat/");
-  const isGlobalNavigationHidden =
-    !session ||
-    !id ||
-    loading ||
-    isActiveConversation ||
-    pathname.startsWith("/login") ||
-    pathname.startsWith("/auth") ||
-    pathname === "/choose-community";
-  const activeNavigationId = pathname.startsWith("/chat")
-    ? "chat"
-    : pathname.startsWith("/reservations")
-      ? "reserve"
-      : "home";
-
-  useEffect(() => {
-    console.log("[RootNavigation] render state", {
-      pathname,
-      navigationVisible: !isGlobalNavigationHidden,
-      activeNavigationId,
-      navigationKey: "root-mounted",
-      hasSession: Boolean(session),
-      userId: id ?? null,
-      loading,
-      consentModalVisible: Boolean(
-        session &&
-        id &&
-        !loading &&
-        (!privacyConsentAt || dataProcessingStatus === "pending_consent"),
-      ),
-      appState: AppState.currentState,
-    });
-  }, [
-    activeNavigationId,
-    dataProcessingStatus,
-    id,
-    isGlobalNavigationHidden,
-    loading,
-    pathname,
-    privacyConsentAt,
-    session,
-  ]);
-
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
       console.log("[RootNavigation] AppState changed", {
@@ -141,23 +113,6 @@ function RootNavigation() {
     });
     return () => subscription.remove();
   }, [pathname]);
-
-  const handleGlobalNavigation = (id: string) => {
-    console.log("[RootNavigation] global navigation requested", {
-      destination: id,
-      pathname,
-    });
-
-    if (id === "chat") {
-      router.push("/chat" as never);
-      return;
-    }
-    if (id === "reserve") {
-      router.push("/reservations/new");
-      return;
-    }
-    router.replace("/(tabs)");
-  };
 
   return (
     <ResidentProvider>
@@ -212,21 +167,10 @@ function RootNavigation() {
           />
           <Stack.Screen name="chat/[id]" options={{ headerShown: false }} />
         </Stack>
-        {!isGlobalNavigationHidden && (
-          <View
-            pointerEvents="box-none"
-            style={[
-              styles.globalNavigation,
-              { paddingBottom: insets.bottom + 8 },
-            ]}
-          >
-            <QuickAccess
-              activeId={activeNavigationId}
-              onNavigate={handleGlobalNavigation}
-            />
-          </View>
-        )}
-        <StatusBar style="dark" backgroundColor="#ffffff" translucent={false} />
+        <StatusBar
+          style={colorScheme === "dark" ? "light" : "dark"}
+          translucent
+        />
         <Toast />
         <ConsentGateModal
           visible={Boolean(
@@ -245,17 +189,6 @@ function RootNavigation() {
     </ResidentProvider>
   );
 }
-
-const styles = StyleSheet.create({
-  globalNavigation: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    alignItems: "center",
-    zIndex: 100,
-  },
-});
 
 export default function RootLayout() {
   return (

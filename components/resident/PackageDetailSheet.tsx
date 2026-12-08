@@ -1,31 +1,51 @@
+import { SmoothReveal } from "@/components/resident/MotionPrimitives";
+import { VisitmeFonts, VisitmePalette } from "@/constants/theme";
+import { useVisitmeTheme } from "@/hooks/use-visitme-theme";
 import {
-    BottomSheetBackdrop,
-    BottomSheetModal,
-    BottomSheetScrollView,
-    type BottomSheetBackdropProps,
-} from '@gorhom/bottom-sheet'
-import { Image } from 'expo-image'
-import React, { forwardRef, useCallback } from 'react'
-import { StyleSheet, Text, View } from 'react-native'
+  BottomSheetBackdrop,
+  BottomSheetModal,
+  BottomSheetScrollView,
+  type BottomSheetBackdropProps,
+} from "@gorhom/bottom-sheet";
+import { Image } from "expo-image";
+import { LinearGradient } from "expo-linear-gradient";
+import {
+  Check,
+  CheckCircle2,
+  Clock,
+  Package,
+  PenLine,
+  X,
+} from "lucide-react-native";
+import React, { forwardRef, useCallback } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-export type PackageStatusLabel = 'Recibida' | 'Retirada' | 'Esperando' | 'Anulada'
+export type PackageStatusLabel =
+  | "Recibida"
+  | "Retirada"
+  | "Esperando"
+  | "Anulada";
 
 export type PackageDetailSheetProps = {
-  imageUrl: string
-  status: PackageStatusLabel
-  apartment?: string
-  date: string
-  receivedAtLabel?: string
-  receivedRelativeLabel?: string
-  pickedUpAtLabel?: string | null
-  pickedUpRelativeLabel?: string | null
-  signatureImageUrl?: string | null
-  signatureCompleted?: boolean
-  detailDescription?: string
-  onClose?: () => void
-}
+  imageUrl: string;
+  status: PackageStatusLabel;
+  apartment?: string;
+  date: string;
+  receivedAtLabel?: string;
+  receivedRelativeLabel?: string;
+  pickedUpAtLabel?: string | null;
+  pickedUpRelativeLabel?: string | null;
+  signatureImageUrl?: string | null;
+  signatureCompleted?: boolean;
+  detailDescription?: string;
+  onClose?: () => void;
+};
 
-export const PackageDetailSheet = forwardRef<BottomSheetModal, PackageDetailSheetProps>(
+export const PackageDetailSheet = forwardRef<
+  BottomSheetModal,
+  PackageDetailSheetProps
+>(
   (
     {
       imageUrl,
@@ -41,23 +61,10 @@ export const PackageDetailSheet = forwardRef<BottomSheetModal, PackageDetailShee
       detailDescription,
       onClose,
     },
-    ref
+    ref,
   ) => {
-    React.useEffect(() => {
-      console.log('[PackageDetailSheet] 📦 Full Props Debug:', {
-        imageUrl,
-        status,
-        apartment,
-        date,
-        receivedAtLabel,
-        receivedRelativeLabel,
-        pickedUpAtLabel,
-        pickedUpRelativeLabel,
-        signatureImageUrl,
-        signatureCompleted,
-        detailDescription,
-      })
-    }, [imageUrl, status, apartment, date, receivedAtLabel, receivedRelativeLabel, pickedUpAtLabel, pickedUpRelativeLabel, signatureImageUrl, signatureCompleted, detailDescription])
+    const theme = useVisitmeTheme();
+    const insets = useSafeAreaInsets();
 
     const renderBackdrop = useCallback(
       (props: BottomSheetBackdropProps) => (
@@ -65,246 +72,533 @@ export const PackageDetailSheet = forwardRef<BottomSheetModal, PackageDetailShee
           {...props}
           appearsOnIndex={0}
           disappearsOnIndex={-1}
-          opacity={0.6}
-          style={{ backgroundColor: 'rgba(15,23,42,0.65)' }}
+          opacity={0.62}
+          style={{ backgroundColor: "rgba(7, 18, 38, 0.72)" }}
         />
       ),
-      []
-    )
+      [],
+    );
 
     const handleDismiss = useCallback(() => {
-        console.log('[PackageDetailSheet] 💨 onDismiss triggered')
-        onClose?.()
-    }, [onClose])
+      onClose?.();
+    }, [onClose]);
 
-    React.useEffect(() => {
-      console.log(`[PackageDetailSheet] 🎭 Mounted with status: ${status}, apartment: ${apartment}`)
-      return () => console.log('[PackageDetailSheet] 🎭 Unmounted')
-    }, [status, apartment])
+    const handleClosePress = () => {
+      if (ref && typeof ref !== "function" && ref.current) {
+        ref.current.dismiss();
+      } else {
+        onClose?.();
+      }
+    };
+
+    const isPickedUp =
+      status === "Retirada" || Boolean(pickedUpAtLabel || signatureCompleted);
+    const isCancelled = status === "Anulada";
+
+    const statusBadgeStyle = isPickedUp
+      ? { bg: VisitmePalette.emerald, ink: "#FFFFFF" }
+      : isCancelled
+        ? { bg: VisitmePalette.danger, ink: "#FFFFFF" }
+        : { bg: VisitmePalette.cobalt, ink: "#FFFFFF" };
+
+    const normalizedApartment = apartment
+      ? apartment.toLowerCase().startsWith("departamento") ||
+        apartment.toLowerCase().startsWith("depto")
+        ? apartment
+        : `Departamento ${apartment}`
+      : "Tu departamento";
 
     return (
       <BottomSheetModal
         ref={ref}
         index={0}
-        snapPoints={['90%']}
+        snapPoints={["90%"]}
         enablePanDownToClose
         backdropComponent={renderBackdrop}
-        backgroundStyle={styles.sheetBackground}
-        handleIndicatorStyle={styles.handleIndicator}
+        backgroundStyle={[
+          styles.sheetBackground,
+          { backgroundColor: theme.background },
+        ]}
+        handleIndicatorStyle={[
+          styles.handleIndicator,
+          {
+            backgroundColor:
+              theme.mode === "dark"
+                ? "rgba(255,255,255,0.22)"
+                : "rgba(13,34,69,0.18)",
+          },
+        ]}
         onDismiss={handleDismiss}
         animateOnMount
         stackBehavior="push"
       >
-        <BottomSheetScrollView style={styles.sheetBody} showsVerticalScrollIndicator={false}>
-          <Image source={{ uri: imageUrl }} style={styles.sheetImage} contentFit="cover" />
-          <View style={styles.sheetHeader}>
-            <Text style={styles.sheetTitle}>{status}</Text>
-            {apartment ? (
-              <Text style={styles.sheetSubTitle}>Departamento {apartment}</Text>
-            ) : (
-              <Text style={styles.sheetSubTitle}>Encomienda</Text>
-            )}
-            <Text style={styles.sheetDate}>{date}</Text>
-          </View>
+        <BottomSheetScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: Math.max(insets.bottom + 28, 40) },
+          ]}
+        >
+          {/* Tactile Photo Hero */}
+          <SmoothReveal distance={10}>
+            <View style={styles.photoCard}>
+              <Image
+                source={{ uri: imageUrl }}
+                style={StyleSheet.absoluteFill}
+                contentFit="cover"
+                transition={250}
+              />
+              <LinearGradient
+                colors={[
+                  "rgba(13, 34, 69, 0.22)",
+                  "rgba(13, 34, 69, 0.08)",
+                  "rgba(13, 34, 69, 0.88)",
+                ]}
+                locations={[0, 0.42, 1]}
+                style={StyleSheet.absoluteFill}
+              />
 
-          <View style={styles.section}>
-            <Text style={styles.sectionBody}>
-              {detailDescription ??
-                (status === 'Retirada'
-                  ? 'Esta encomienda ya fue retirada de conserjería.'
-                  : 'Tu encomienda está disponible para retiro en conserjería.')}
-            </Text>
-          </View>
-
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Movimientos</Text>
-            <View style={styles.timeline}>
-              <View style={styles.timelineRow}>
-                <View style={styles.timelineDot} />
-                <View style={styles.timelineContent}>
-                  <Text style={styles.timelineLabel}>Llegó a conserjería</Text>
-                  <Text style={styles.timelineValue}>{receivedAtLabel ?? 'Sin registro'}</Text>
-                  {receivedRelativeLabel ? (
-                    <Text style={styles.timelineHint}>{receivedRelativeLabel}</Text>
-                  ) : null}
-                </View>
-              </View>
-              <View style={styles.timelineRow}>
+              <View style={styles.photoTopRow}>
                 <View
                   style={[
-                    styles.timelineDot,
-                    signatureCompleted || pickedUpAtLabel
-                      ? styles.timelineDotCompleted
-                      : styles.timelineDotPending,
+                    styles.statusPill,
+                    { backgroundColor: statusBadgeStyle.bg },
                   ]}
-                />
-                <View style={styles.timelineContent}>
-                  <Text style={styles.timelineLabel}>
-                    {pickedUpAtLabel ? 'Retirada por el residente' : 'Pendiente de retiro'}
+                >
+                  <Text
+                    style={[
+                      styles.statusPillText,
+                      { color: statusBadgeStyle.ink },
+                    ]}
+                  >
+                    {status}
                   </Text>
-                  <Text style={styles.timelineValue}>
-                    {pickedUpAtLabel ?? 'Aún disponible en conserjería'}
-                  </Text>
-                  {pickedUpRelativeLabel ? (
-                    <Text style={styles.timelineHint}>{pickedUpRelativeLabel}</Text>
-                  ) : null}
+                </View>
+
+                <Pressable
+                  onPress={handleClosePress}
+                  accessibilityLabel="Cerrar detalle"
+                  hitSlop={10}
+                  style={styles.closeBtn}
+                >
+                  <X size={18} color="#FFFFFF" />
+                </Pressable>
+              </View>
+
+              <View style={styles.photoBottom}>
+                <Text style={styles.photoTitle}>{normalizedApartment}</Text>
+                {Boolean(date) && <Text style={styles.photoDate}>{date}</Text>}
+              </View>
+            </View>
+          </SmoothReveal>
+
+          {/* Summary Guidance Card */}
+          <SmoothReveal delay={50} distance={10}>
+            <View
+              style={[
+                styles.infoBanner,
+                {
+                  backgroundColor: isPickedUp
+                    ? theme.badgeOkBg
+                    : VisitmePalette.yellowCard,
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.infoIcon,
+                  {
+                    backgroundColor: isPickedUp
+                      ? "rgba(14, 159, 110, 0.16)"
+                      : "rgba(13, 34, 69, 0.10)",
+                  },
+                ]}
+              >
+                {isPickedUp ? (
+                  <CheckCircle2 size={20} color={theme.badgeOkInk} />
+                ) : (
+                  <Package size={20} color={VisitmePalette.navy} />
+                )}
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={[
+                    styles.infoTitle,
+                    {
+                      color: isPickedUp
+                        ? theme.badgeOkInk
+                        : VisitmePalette.navy,
+                    },
+                  ]}
+                >
+                  {detailDescription ||
+                    (isPickedUp
+                      ? "Entrega completada"
+                      : "Lista para retirar en conserjería")}
+                </Text>
+                <Text
+                  style={[
+                    styles.infoSub,
+                    {
+                      color: isPickedUp
+                        ? theme.badgeOkInk
+                        : "rgba(13, 34, 69, 0.78)",
+                    },
+                  ]}
+                >
+                  {isPickedUp
+                    ? "Esta encomienda ya fue retirada y firmada en portería."
+                    : "Acércate a conserjería e indica tu número de departamento para retirar."}
+                </Text>
+              </View>
+            </View>
+          </SmoothReveal>
+
+          {/* Custody Timeline Card */}
+          <SmoothReveal delay={95} distance={12}>
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: theme.card, borderColor: theme.line },
+              ]}
+            >
+              <View style={styles.cardHeaderRow}>
+                <Clock size={16} color={theme.tint} />
+                <Text style={[styles.cardTitle, { color: theme.ink }]}>
+                  Seguimiento de custodia
+                </Text>
+              </View>
+
+              <View style={styles.timeline}>
+                {/* Step 1: Received */}
+                <View style={styles.timelineRow}>
+                  <View style={styles.railCol}>
+                    <View style={styles.dotDone} />
+                    <View
+                      style={[
+                        styles.railLine,
+                        { backgroundColor: theme.line },
+                      ]}
+                    />
+                  </View>
+                  <View style={styles.timelineContent}>
+                    <Text style={[styles.stepLabel, { color: theme.ink }]}>
+                      Llegó a conserjería
+                    </Text>
+                    <Text style={[styles.stepValue, { color: theme.muted }]}>
+                      {receivedAtLabel || "Sin registro"}
+                    </Text>
+                    {Boolean(receivedRelativeLabel) && (
+                      <Text style={[styles.stepHint, { color: theme.muted }]}>
+                        {receivedRelativeLabel}
+                      </Text>
+                    )}
+                  </View>
+                </View>
+
+                {/* Step 2: Picked up or pending */}
+                <View style={styles.timelineRow}>
+                  <View style={styles.railCol}>
+                    {isPickedUp ? (
+                      <View style={styles.dotEmerald}>
+                        <Check size={10} color="#FFFFFF" strokeWidth={3} />
+                      </View>
+                    ) : (
+                      <View style={styles.dotPending} />
+                    )}
+                  </View>
+                  <View style={styles.timelineContent}>
+                    <Text style={[styles.stepLabel, { color: theme.ink }]}>
+                      {isPickedUp
+                        ? "Retirada por el residente"
+                        : "Pendiente de retiro"}
+                    </Text>
+                    <Text style={[styles.stepValue, { color: theme.muted }]}>
+                      {pickedUpAtLabel || "Disponible en portería"}
+                    </Text>
+                    {Boolean(pickedUpRelativeLabel) && (
+                      <Text style={[styles.stepHint, { color: theme.muted }]}>
+                        {pickedUpRelativeLabel}
+                      </Text>
+                    )}
+                  </View>
                 </View>
               </View>
             </View>
-          </View>
+          </SmoothReveal>
 
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Firma</Text>
-            {signatureCompleted ? (
-              <View style={styles.signatureContainer}>
-                {signatureImageUrl ? (
-                  <Image source={{ uri: signatureImageUrl }} style={styles.signatureImage} contentFit="contain" />
-                ) : (
-                  <Text style={styles.signatureConfirmedText}>Firma confirmada</Text>
-                )}
-                <Text style={styles.signatureCaption}>Firma registrada al retirar</Text>
+          {/* Signature Card */}
+          <SmoothReveal delay={140} distance={12}>
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: theme.card, borderColor: theme.line },
+              ]}
+            >
+              <View style={styles.cardHeaderRow}>
+                <PenLine size={16} color={theme.tint} />
+                <Text style={[styles.cardTitle, { color: theme.ink }]}>
+                  Firma de recepción
+                </Text>
               </View>
-            ) : (
-              <View style={styles.signaturePlaceholder}>
-                <Text style={styles.signatureText}>Se solicitará al retirar</Text>
-              </View>
-            )}
-          </View>
+
+              {signatureCompleted ? (
+                <View
+                  style={[
+                    styles.signatureBoxSigned,
+                    { backgroundColor: theme.badgeOkBg },
+                  ]}
+                >
+                  {signatureImageUrl ? (
+                    <Image
+                      source={{ uri: signatureImageUrl }}
+                      style={styles.signatureImage}
+                      contentFit="contain"
+                    />
+                  ) : (
+                    <Text
+                      style={[
+                        styles.signatureConfirmed,
+                        { color: theme.badgeOkInk },
+                      ]}
+                    >
+                      Firma confirmada
+                    </Text>
+                  )}
+                  <Text
+                    style={[
+                      styles.signatureCaption,
+                      { color: theme.badgeOkInk },
+                    ]}
+                  >
+                    Firma registrada al retirar
+                  </Text>
+                </View>
+              ) : (
+                <View
+                  style={[
+                    styles.signaturePlaceholder,
+                    {
+                      backgroundColor: theme.cardSubtle,
+                      borderColor: theme.line,
+                    },
+                  ]}
+                >
+                  <PenLine size={20} color={theme.muted} />
+                  <Text
+                    style={[styles.signaturePendingTitle, { color: theme.ink }]}
+                  >
+                    Firma pendiente
+                  </Text>
+                  <Text
+                    style={[styles.signaturePendingSub, { color: theme.muted }]}
+                  >
+                    Se solicitará al retirar en conserjería
+                  </Text>
+                </View>
+              )}
+            </View>
+          </SmoothReveal>
         </BottomSheetScrollView>
       </BottomSheetModal>
-    )
-  }
-)
+    );
+  },
+);
 
-PackageDetailSheet.displayName = 'PackageDetailSheet'
+PackageDetailSheet.displayName = "PackageDetailSheet";
 
 const styles = StyleSheet.create({
   sheetBackground: {
-    backgroundColor: '#f9fafb',
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
+    borderTopLeftRadius: 32,
+    borderTopRightRadius: 32,
   },
   handleIndicator: {
-    backgroundColor: '#cbd5e1',
     width: 40,
+    height: 4,
   },
-  sheetBody: {
-    paddingHorizontal: 20,
-    paddingVertical: 24,
+  scrollContent: {
+    paddingHorizontal: 18,
+    paddingTop: 8,
+    gap: 14,
   },
-  sheetImage: {
-    width: '100%',
-    height: 220,
-    borderRadius: 12,
-    marginBottom: 12,
+  photoCard: {
+    height: 236,
+    borderRadius: 26,
+    overflow: "hidden",
+    justifyContent: "space-between",
+    padding: 16,
+    backgroundColor: VisitmePalette.navy,
   },
-  sheetHeader: {
-    marginBottom: 16,
+  photoTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
   },
-  sheetTitle: {
-    color: '#6B4EFF',
-    fontSize: 18,
-    fontWeight: '700',
+  statusPill: {
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
   },
-  sheetSubTitle: {
-    marginTop: 4,
-    fontSize: 20,
-    fontWeight: '700',
-    color: '#1F2937',
+  statusPillText: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 12,
   },
-  sheetDate: {
-    marginTop: 4,
-    fontSize: 14,
-    color: '#6B7280',
+  closeBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 99,
+    backgroundColor: "rgba(13, 34, 69, 0.55)",
+    alignItems: "center",
+    justifyContent: "center",
   },
-  section: {
+  photoBottom: {
+    gap: 2,
+  },
+  photoTitle: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 22,
+    letterSpacing: -0.5,
+    color: "#FFFFFF",
+  },
+  photoDate: {
+    fontFamily: VisitmeFonts.semibold,
+    fontSize: 13,
+    color: "rgba(255,255,255,0.86)",
+  },
+  infoBanner: {
+    borderRadius: 22,
+    padding: 15,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  infoIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  infoTitle: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 14.5,
+  },
+  infoSub: {
+    fontFamily: VisitmeFonts.medium,
+    fontSize: 12.5,
+    lineHeight: 17,
+    marginTop: 2,
+  },
+  card: {
+    borderRadius: 24,
+    borderWidth: 1,
+    padding: 18,
+    gap: 14,
+  },
+  cardHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
     gap: 8,
-    marginBottom: 16,
   },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#1F2937',
-  },
-  sectionBody: {
-    fontSize: 14,
-    color: '#4B5563',
-    lineHeight: 20,
+  cardTitle: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 15,
   },
   timeline: {
-    gap: 20,
+    gap: 4,
   },
   timelineRow: {
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 12,
-    alignItems: 'flex-start',
   },
-  timelineDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    marginTop: 4,
-    backgroundColor: '#6B4EFF',
+  railCol: {
+    width: 18,
+    alignItems: "center",
   },
-  timelineDotCompleted: {
-    backgroundColor: '#10b981',
+  dotDone: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: VisitmePalette.cobalt,
+    marginTop: 3,
   },
-  timelineDotPending: {
-    backgroundColor: '#f59e0b',
+  dotEmerald: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: VisitmePalette.emerald,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 2,
+  },
+  dotPending: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    borderWidth: 2,
+    borderStyle: "dashed",
+    borderColor: VisitmePalette.coral,
+    marginTop: 3,
+  },
+  railLine: {
+    width: 2,
+    flex: 1,
+    minHeight: 28,
+    marginVertical: 4,
+    borderRadius: 1,
   },
   timelineContent: {
     flex: 1,
+    paddingBottom: 14,
     gap: 2,
   },
-  timelineLabel: {
+  stepLabel: {
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 14,
+  },
+  stepValue: {
+    fontFamily: VisitmeFonts.medium,
     fontSize: 13,
-    fontWeight: '600',
-    color: '#1F2937',
   },
-  timelineValue: {
-    fontSize: 14,
-    color: '#374151',
+  stepHint: {
+    fontFamily: VisitmeFonts.regular,
+    fontSize: 11.5,
   },
-  timelineHint: {
-    fontSize: 12,
-    color: '#6B7280',
-  },
-  signaturePlaceholder: {
-    height: 120,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: 'rgba(107, 78, 255, 0.4)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(107, 78, 255, 0.05)',
-  },
-  signatureText: {
-    color: '#6B4EFF',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  signatureContainer: {
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.3)',
-    backgroundColor: 'rgba(16, 185, 129, 0.05)',
+  signatureBoxSigned: {
+    borderRadius: 18,
     padding: 16,
-    alignItems: 'center',
-    gap: 12,
+    alignItems: "center",
+    gap: 10,
   },
   signatureImage: {
-    width: '100%',
-    height: 120,
+    width: "100%",
+    height: 110,
   },
-  signatureConfirmedText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#047857',
+  signatureConfirmed: {
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 15,
   },
   signatureCaption: {
+    fontFamily: VisitmeFonts.bold,
     fontSize: 12,
-    color: '#047857',
-    fontWeight: '600',
   },
-})
+  signaturePlaceholder: {
+    borderRadius: 18,
+    borderWidth: 1.5,
+    borderStyle: "dashed",
+    paddingVertical: 22,
+    paddingHorizontal: 16,
+    alignItems: "center",
+    gap: 5,
+  },
+  signaturePendingTitle: {
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 14,
+    marginTop: 2,
+  },
+  signaturePendingSub: {
+    fontFamily: VisitmeFonts.regular,
+    fontSize: 12.5,
+    textAlign: "center",
+  },
+});

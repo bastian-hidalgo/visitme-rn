@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="es-CL">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Cuatro propuestas interactivas para el Inicio residente de Visitme.">
+  <title>Inicio residente · Visitme</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="icons.js" defer></script>
+  <script src="preview.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#propuestas">Saltar a las propuestas</a>
+  <main class="board">
+    <header class="board-header">
+      <img class="wordmark" src="../../assets/logo.png" alt="Visitme" width="92" height="29">
+      <h1>Cómo se ve vivir en Visitme</h1>
+      <p>Cuatro propuestas para leer lo que está pasando en tu edificio. Cambia el escenario y mira cómo cambia cada gráfica.</p>
+    </header>
+    <section class="controls" aria-label="Escenario de comparación">
+      <fieldset>
+        <legend>Actividad del departamento</legend>
+        <div class="scenarios">
+          <label><input type="radio" name="activity" value="both" checked><span>Con actividad</span></label>
+          <label><input type="radio" name="activity" value="reservation"><span>Solo reserva</span></label>
+          <label><input type="radio" name="activity" value="parcels"><span>Solo encomiendas</span></label>
+          <label><input type="radio" name="activity" value="empty"><span>Sin reservas ni encomiendas</span></label>
+        </div>
+      </fieldset>
+      <div class="view-toggles">
+        <label class="notice-toggle"><input type="checkbox" id="notice" checked> Mostrar aviso de ejemplo</label>
+        <label class="notice-toggle"><input type="checkbox" id="artwork" checked> Mostrar ilustraciones</label>
+      </div>
+    </section>
+    <div class="sr-only" id="announcement" role="status"></div>
+    <section class="showcase" id="propuestas" aria-label="Propuestas de Inicio"></section>
+    <section class="icon-specimen" aria-labelledby="icon-title">
+      <h2 id="icon-title">Iconografía Visitme</h2>
+      <ul id="icon-samples"></ul>
+    </section>
+    <footer class="board-footer">Prototipos con datos de ejemplo. Las ilustraciones representan escenas de marca. <a href="a-casa.html">Explorar paletas de A casa</a>.</footer>
+  </main>
+  <dialog id="detail">
+    <div class="dialog-header">
+      <p>Vista de ejemplo</p>
+      <button type="button" class="close" aria-label="Cerrar" autofocus></button>
+    </div>
+    <h2 id="detail-title"></h2>
+    <div id="detail-body"></div>
+  </dialog>
+</body>
+</html>

@@ -17,8 +17,8 @@ export default function ReservationDetailModal() {
     const fetchReservation = async () => {
       setLoading(true)
       const { data, error } = await supabase
-        .from('reservations')
-        .select('*, common_spaces(*)')
+        .from('common_space_reservations_with_user')
+        .select('*')
         .eq('id', id)
         .single()
 
@@ -66,9 +66,8 @@ export default function ReservationDetailModal() {
   // but let's assume the shape is compatible or sufficient for now.
   const adaptedReservation = {
       ...reservation,
-      common_space_name: reservation.common_spaces?.name,
-      common_space_image_url: reservation.common_spaces?.image_url,
-      // Add other necessary mappings if they differ from the DB shape vs the helper shape
+      common_space_name: reservation.common_space_name ?? reservation.common_spaces?.name,
+      common_space_image_url: reservation.common_space_image_url ?? reservation.common_spaces?.image_url,
   }
 
   return (

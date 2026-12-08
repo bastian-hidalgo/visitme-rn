@@ -1,3 +1,4 @@
+import { HomeBootSkeleton } from "@/components/resident/MotionPrimitives";
 import ResidentDashboard from "@/components/resident/ResidentDashboard";
 import { SKIP_COMMUNITY_AUTO_REDIRECT_KEY } from "@/constants/storageKeys";
 import { promptForPushPermission } from "@/lib/notifications/oneSignal";
@@ -6,7 +7,6 @@ import { useUser } from "@/providers/user-provider";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
 import Toast from "react-native-toast-message";
 
 export default function ResidentPage() {
@@ -101,11 +101,7 @@ export default function ResidentPage() {
   }, [allowed, id, acceptsNotifications]);
 
   if (authLoading || userLoading || !allowed) {
-    return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#7e22ce" />
-      </View>
-    );
+    return <HomeBootSkeleton />;
   }
 
   return (
@@ -115,12 +111,3 @@ export default function ResidentPage() {
     </>
   );
 }
-
-const styles = StyleSheet.create({
-  loadingContainer: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#ffffff",
-  },
-});

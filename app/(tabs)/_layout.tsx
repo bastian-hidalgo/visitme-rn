@@ -1,25 +1,25 @@
-import { Redirect, Stack } from "expo-router";
-import React from "react";
-
-import { ThemedView } from "@/components/themed-view";
-import { useColorScheme } from "@/hooks/use-color-scheme";
+import { AnnieFloatingAssistant } from "@/components/annie/AnnieFloatingAssistant";
+import { useResidentContext } from "@/components/contexts/ResidentContext";
+import { HomeBootSkeleton } from "@/components/resident/MotionPrimitives";
+import { VisitmeTabBar } from "@/components/resident/VisitmeTabBar";
 import { useSupabaseAuth } from "@/providers/supabase-auth-provider";
-import { ActivityIndicator } from "react-native";
+import { Redirect, Tabs } from "expo-router";
+import React, { useMemo } from "react";
+import { View } from "react-native";
 
-export default function ResidentStackLayout() {
-  const colorScheme = useColorScheme();
+export default function ResidentTabsLayout() {
   const { session, isLoading } = useSupabaseAuth();
+  const { packages } = useResidentContext();
+
+  const pendingPackagesCount = useMemo(
+    () =>
+      packages.filter((p) => p.status === "pending" || p.status === "received")
+        .length,
+    [packages],
+  );
 
   if (isLoading) {
-    return (
-      <ThemedView
-        style={{ flex: 1, alignItems: "center", justifyContent: "center" }}
-      >
-        <ActivityIndicator
-          color={colorScheme === "dark" ? "#f8fafc" : "#7e22ce"}
-        />
-      </ThemedView>
-    );
+    return <HomeBootSkeleton />;
   }
 
   if (!session) {
@@ -27,9 +27,28 @@ export default function ResidentStackLayout() {
   }
 
   return (
-    <Stack screenOptions={{ headerShown: false }}>
-      <Stack.Screen name="index" />
-      <Stack.Screen name="library" />
-    </Stack>
+    <View style={{ flex: 1 }}>
+      <Tabs
+        tabBar={(props) => <VisitmeTabBar {...props} />}
+        screenOptions={{
+          headerShown: false,
+          animation: "fade",
+        }}
+      >
+        <Tabs.Screen name="index" options={{ title: "Inicio" }} />
+        <Tabs.Screen name="reservations" options={{ title: "Reservas" }} />
+        <Tabs.Screen
+          name="packages"
+          options={{
+            title: "Encomiendas",
+            tabBarBadge:
+              pendingPackagesCount > 0 ? pendingPackagesCount : undefined,
+          }}
+        />
+        <Tabs.Screen name="visits" options={{ title: "Visitas" }} />
+        <Tabs.Screen name="library" options={{ href: null }} />
+      </Tabs>
+      <AnnieFloatingAssistant />
+    </View>
   );
 }

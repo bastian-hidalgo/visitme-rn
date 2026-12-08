@@ -1,4 +1,20 @@
+import {
+  TactilePressable,
+  VisitmeSkeleton,
+} from "@/components/resident/MotionPrimitives";
+import {
+  VISITME_EASE,
+  VISITME_SPRING_SNAPPY,
+} from "@/constants/motion";
+import { VisitmeFonts, VisitmePalette } from "@/constants/theme";
+import { useVisitmeTheme } from "@/hooks/use-visitme-theme";
+import type { ChatMessage } from "@/lib/chat/types";
+import { useChatConversation } from "@/lib/chat/useChat";
+import { useSupabaseAuth } from "@/providers/supabase-auth-provider";
+import * as Haptics from "expo-haptics";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import { ArrowUp, ChevronLeft, RotateCcw } from "lucide-react-native";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -12,38 +28,186 @@ import {
   TextInput,
   View,
 } from "react-native";
-import {
-  SafeAreaView,
-  useSafeAreaInsets,
-} from "react-native-safe-area-context";
-import { useChatConversation } from "@/lib/chat/useChat";
-import type { ChatMessage } from "@/lib/chat/types";
-import { useSupabaseAuth } from "@/providers/supabase-auth-provider";
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 const statusLabels: Record<string, string> = {
   open: "Abierta",
   assigned: "En atención",
-  pending_resident: "Esperando tu respuesta",
+  pending_resident: "Tu turno",
   pending_internal: "En revisión",
   resolved: "Resuelta",
   closed: "Cerrada",
 };
-const dateLabel = (value: string) =>
+
+const timeLabel = (value: string) =>
   new Date(value).toLocaleTimeString("es-CL", {
     hour: "2-digit",
     minute: "2-digit",
   });
 
+function AnimatedMessageBubble({
+  item,
+  local,
+  onRetry,
+}: {
+  item: ChatMessage;
+  local: boolean;
+  onRetry: (msg: ChatMessage) => void;
+}) {
+  const theme = useVisitmeTheme();
+  const reducedMotion = useReducedMotion();
+  const opacity = useSharedValue(0);
+  const translateY = useSharedValue(reducedMotion ? 0 : 12);
+  const scale = useSharedValue(reducedMotion ? 1 : 0.96);
+
+  useEffect(() => {
+    opacity.value = withTiming(1, { duration: 240, easing: VISITME_EASE });
+    if (!reducedMotion) {
+      translateY.value = withTiming(0, { duration: 280, easing: VISITME_EASE });
+      scale.value = withSpring(1, VISITME_SPRING_SNAPPY);
+    }
+  }, [opacity, reducedMotion, scale, translateY]);
+
+  const animStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ translateY: translateY.value }, { scale: scale.value }],
+  }));
+
+  if (item.message_type === "system") {
+    return (
+      <Animated.View style={[styles.system, animStyle]}>
+        <View
+          style={[
+            styles.systemPill,
+            { backgroundColor: theme.cardSubtle, borderColor: theme.line },
+          ]}
+        >
+          <Text style={[styles.systemText, { color: theme.muted }]}>
+            {item.body}
+          </Text>
+        </View>
+      </Animated.View>
+    );
+  }
+
+  return (
+    <Animated.View
+      style={[
+        styles.messageRow,
+        local && styles.messageRowLocal,
+        animStyle,
+      ]}
+    >
+      <View
+        style={[
+          styles.bubble,
+          local
+            ? {
+                backgroundColor:
+                  theme.mode === "dark"
+                    ? VisitmePalette.cobalt
+                    : VisitmePalette.navy,
+                borderBottomRightRadius: 6,
+              }
+            : {
+                backgroundColor: theme.card,
+                borderColor: theme.line,
+                borderWidth: 1,
+                borderBottomLeftRadius: 6,
+              },
+        ]}
+      >
+        <Text
+          style={[
+            styles.body,
+            { color: local ? "#FFFFFF" : theme.ink },
+          ]}
+        >
+          {item.body}
+        </Text>
+        <View style={styles.messageMeta}>
+          <Text
+            style={[
+              styles.time,
+              {
+                color: local ? "rgba(255,255,255,0.68)" : theme.muted,
+              },
+            ]}
+          >
+            {timeLabel(item.created_at)}
+          </Text>
+          {local && item.delivery_status === "sending" && (
+            <Text style={[styles.time, { color: VisitmePalette.yellow }]}>
+              Enviando…
+            </Text>
+          )}
+          {local && item.delivery_status === "failed" && (
+            <Pressable
+              onPress={() => onRetry(item)}
+              style={styles.retryRow}
+            >
+              <RotateCcw size={11} color={VisitmePalette.dangerSoft} />
+              <Text style={styles.retry}>Reintentar</Text>
+            </Pressable>
+          )}
+        </View>
+      </View>
+    </Animated.View>
+  );
+}
+
 export default function ChatDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const conversationId = Array.isArray(id) ? id[0] : id;
   const router = useRouter();
+  const theme = useVisitmeTheme();
   const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion();
   const { session } = useSupabaseAuth();
   const chat = useChatConversation(conversationId);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const messageListRef = useRef<FlatList<ChatMessage>>(null);
+
+  const canSend = draft.trim().length > 0 && !sending;
+  const sendScale = useSharedValue(0.88);
+  const pulseOpacity = useSharedValue(1);
+
+  useEffect(() => {
+    sendScale.value = withSpring(canSend ? 1 : 0.88, VISITME_SPRING_SNAPPY);
+  }, [canSend, sendScale]);
+
+  useEffect(() => {
+    if (reducedMotion || !chat.connected) {
+      pulseOpacity.value = 1;
+      return;
+    }
+    pulseOpacity.value = withRepeat(
+      withSequence(
+        withTiming(0.4, { duration: 1100 }),
+        withTiming(1, { duration: 1100 }),
+      ),
+      -1,
+      false,
+    );
+  }, [chat.connected, pulseOpacity, reducedMotion]);
+
+  const sendBtnStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: sendScale.value }],
+  }));
+
+  const pulseDotStyle = useAnimatedStyle(() => ({
+    opacity: pulseOpacity.value,
+  }));
 
   const scrollToBottom = () => {
     requestAnimationFrame(() => {
@@ -53,11 +217,9 @@ export default function ChatDetailScreen() {
 
   useEffect(() => {
     if (!chat.messages.length) return;
-
     const frame = requestAnimationFrame(() => {
       messageListRef.current?.scrollToEnd({ animated: true });
     });
-
     return () => cancelAnimationFrame(frame);
   }, [chat.messages.length]);
 
@@ -66,131 +228,135 @@ export default function ChatDetailScreen() {
       Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
     const hideEvent =
       Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
-    const keyboardShowSubscription = Keyboard.addListener(showEvent, () => {
-      setTimeout(scrollToBottom, 80);
-    });
-    const keyboardHideSubscription = Keyboard.addListener(hideEvent, () => {
-      setTimeout(scrollToBottom, 80);
-    });
-
+    const subShow = Keyboard.addListener(showEvent, () =>
+      setTimeout(scrollToBottom, 80),
+    );
+    const subHide = Keyboard.addListener(hideEvent, () =>
+      setTimeout(scrollToBottom, 80),
+    );
     return () => {
-      keyboardShowSubscription.remove();
-      keyboardHideSubscription.remove();
+      subShow.remove();
+      subHide.remove();
     };
   }, []);
-
-  if (!conversationId)
-    return (
-      <View style={styles.center}>
-        <Text>Conversación no encontrada.</Text>
-      </View>
-    );
-  if (chat.loading && !chat.conversation)
-    return (
-      <View style={styles.center}>
-        <ActivityIndicator color="#7e22ce" />
-      </View>
-    );
-  if (chat.error && !chat.conversation)
-    return (
-      <View style={styles.center}>
-        <Text style={styles.error}>{chat.error}</Text>
-        <Pressable onPress={() => void chat.refresh()}>
-          <Text style={styles.link}>Reintentar</Text>
-        </Pressable>
-      </View>
-    );
 
   const send = async () => {
     if (!draft.trim() || sending) return;
     const value = draft;
     setDraft("");
     setSending(true);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     try {
       await chat.sendMessage(value);
     } catch {
-      /* El mensaje queda visible como failed y puede reintentarse. */
+      /* Failed message remains visible with retry button */
     } finally {
       setSending(false);
     }
   };
 
-  const renderMessage = ({ item }: { item: ChatMessage }) => {
-    if (item.message_type === "system")
-      return (
-        <View style={styles.system}>
-          <Text style={styles.systemText}>{item.body}</Text>
-        </View>
-      );
-    const local =
-      item.id.startsWith("local-") || item.sender_id === session?.user.id;
+  if (!conversationId) {
     return (
-      <View style={[styles.messageRow, local && styles.messageRowLocal]}>
-        <View
-          style={[
-            styles.bubble,
-            local ? styles.bubbleLocal : styles.bubbleOther,
-          ]}
+      <View style={[styles.center, { backgroundColor: theme.background }]}>
+        <Text style={{ color: theme.ink, fontFamily: VisitmeFonts.bold }}>
+          Conversación no encontrada.
+        </Text>
+      </View>
+    );
+  }
+
+  return (
+    <KeyboardAvoidingView
+      style={[styles.root, { backgroundColor: theme.background }]}
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
+    >
+      <StatusBar style="light" translucent />
+
+      {/* Deep Navy Header */}
+      <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
+        <Pressable
+          onPress={() => router.back()}
+          accessibilityLabel="Volver"
+          hitSlop={10}
+          style={styles.backBtn}
         >
-          <Text style={[styles.body, local && styles.bodyLocal]}>
-            {item.body}
+          <ChevronLeft size={20} color="#FFFFFF" />
+        </Pressable>
+
+        <View style={{ flex: 1 }}>
+          <Text numberOfLines={1} style={styles.headerTitle}>
+            {chat.conversation?.subject ||
+              chat.conversation?.category ||
+              "Conversación"}
           </Text>
-          <View style={styles.messageMeta}>
-            <Text style={[styles.time, local && styles.timeLocal]}>
-              {dateLabel(item.created_at)}
+          <View style={styles.statusRow}>
+            <Animated.View
+              style={[
+                styles.liveDot,
+                {
+                  backgroundColor: chat.connected
+                    ? VisitmePalette.emerald
+                    : VisitmePalette.yellow,
+                },
+                pulseDotStyle,
+              ]}
+            />
+            <Text numberOfLines={1} style={styles.headerSub}>
+              {statusLabels[chat.conversation?.status || ""] || "Chat"} ·{" "}
+              {chat.connected ? "En línea" : "Reconectando…"}
+              {(chat.conversation?.assignee?.name ||
+                chat.conversation?.assigned_to_name) &&
+                ` · ${chat.conversation?.assignee?.name || chat.conversation?.assigned_to_name}`}
             </Text>
-            {local && item.delivery_status === "sending" && (
-              <Text style={styles.time}>Enviando</Text>
-            )}
-            {local && item.delivery_status === "failed" && (
-              <Pressable onPress={() => void chat.retryMessage(item)}>
-                <Text style={styles.retry}>Reintentar</Text>
-              </Pressable>
-            )}
           </View>
         </View>
       </View>
-    );
-  };
 
-  return (
-    <SafeAreaView style={styles.flex} edges={["top", "bottom"]}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        keyboardVerticalOffset={Platform.OS === "ios" ? insets.top : 0}
-      >
-        <View style={styles.header}>
-          <Pressable onPress={() => router.back()}>
-            <Text style={styles.back}>‹</Text>
-          </Pressable>
-          <View style={styles.headerText}>
-            <Text style={styles.communityName} numberOfLines={1}>
-              {chat.conversation?.community?.name ||
-                (chat.conversation?.community_id
-                  ? `Comunidad ${chat.conversation.community_id}`
-                  : "Comunidad no disponible")}
-            </Text>
-            <Text numberOfLines={1} style={styles.title}>
-              {chat.conversation?.subject ||
-                chat.conversation?.category ||
-                "Conversación"}
-            </Text>
-            <Text style={styles.status}>
-              {statusLabels[chat.conversation?.status || ""] || ""} ·{" "}
-              {chat.connected ? "Conectado" : "Reconectando…"}
-              {(chat.conversation?.assignee?.name ||
-                chat.conversation?.assigned_to_name) &&
-                ` · ${chat.conversation.assignee?.name || chat.conversation.assigned_to_name}`}
-            </Text>
-          </View>
+      {/* Body */}
+      {chat.loading && !chat.conversation ? (
+        <View style={styles.skeletonMessages}>
+          <VisitmeSkeleton
+            height={54}
+            borderRadius={20}
+            style={{ width: "68%", alignSelf: "flex-start" }}
+          />
+          <VisitmeSkeleton
+            height={46}
+            borderRadius={20}
+            style={{ width: "56%", alignSelf: "flex-end" }}
+          />
+          <VisitmeSkeleton
+            height={68}
+            borderRadius={20}
+            style={{ width: "74%", alignSelf: "flex-start" }}
+          />
         </View>
+      ) : chat.error && !chat.conversation ? (
+        <View style={styles.center}>
+          <Text style={styles.errorText}>{chat.error}</Text>
+          <TactilePressable
+            onPress={() => void chat.refresh()}
+            style={styles.retryBtn}
+          >
+            <Text style={styles.retryBtnText}>Reintentar</Text>
+          </TactilePressable>
+        </View>
+      ) : (
         <FlatList
           ref={messageListRef}
-          style={styles.messageList}
+          style={{ flex: 1 }}
           data={chat.messages}
           keyExtractor={(item) => item.id}
-          renderItem={renderMessage}
+          renderItem={({ item }) => (
+            <AnimatedMessageBubble
+              item={item}
+              local={
+                item.id.startsWith("local-") ||
+                item.sender_id === session?.user.id
+              }
+              onRetry={(msg) => void chat.retryMessage(msg)}
+            />
+          )}
           contentContainerStyle={styles.messages}
           contentInsetAdjustmentBehavior="never"
           onLayout={scrollToBottom}
@@ -201,41 +367,80 @@ export default function ChatDetailScreen() {
           onEndReached={() => void chat.loadOlder()}
           onEndReachedThreshold={0.15}
           ListHeaderComponent={
-            chat.loadingOlder ? <ActivityIndicator color="#7e22ce" /> : null
+            chat.loadingOlder ? (
+              <ActivityIndicator
+                color={theme.tint}
+                style={{ marginBottom: 12 }}
+              />
+            ) : null
           }
-          ListFooterComponent={<View style={styles.messageListFooter} />}
+          ListFooterComponent={<View style={{ height: 14 }} />}
           ListEmptyComponent={
             <View style={styles.center}>
-              <Text style={styles.empty}>Todavía no hay mensajes.</Text>
+              <Text style={[styles.empty, { color: theme.muted }]}>
+                Todavía no hay mensajes.
+              </Text>
             </View>
           }
         />
-        <View style={styles.composer}>
+      )}
+
+      {/* Tactile Pill Composer */}
+      <View
+        style={[
+          styles.composerWrap,
+          {
+            backgroundColor: theme.background,
+            borderTopColor: theme.line,
+            paddingBottom: Math.max(insets.bottom + 8, 14),
+          },
+        ]}
+      >
+        <View
+          style={[
+            styles.composerPill,
+            { backgroundColor: theme.card, borderColor: theme.line },
+          ]}
+        >
           <TextInput
             value={draft}
             onChangeText={setDraft}
-            style={styles.composerInput}
-            placeholder="Escribe un mensaje"
-            placeholderTextColor="#978d9f"
+            style={[styles.composerInput, { color: theme.ink }]}
+            placeholder="Escribe un mensaje..."
+            placeholderTextColor={theme.muted}
             multiline
             maxLength={4000}
             blurOnSubmit={false}
           />
-          <Pressable
-            onPress={() => void send()}
-            disabled={!draft.trim() || sending}
-            style={[styles.send, (!draft.trim() || sending) && styles.disabled]}
-          >
-            <Text style={styles.sendText}>Enviar</Text>
-          </Pressable>
+          <Animated.View style={sendBtnStyle}>
+            <Pressable
+              onPress={() => void send()}
+              disabled={!canSend}
+              accessibilityLabel="Enviar mensaje"
+              style={[
+                styles.sendCircle,
+                {
+                  backgroundColor: canSend
+                    ? VisitmePalette.yellow
+                    : theme.cardSubtle,
+                },
+              ]}
+            >
+              <ArrowUp
+                size={19}
+                strokeWidth={2.6}
+                color={canSend ? VisitmePalette.yellowInk : theme.muted}
+              />
+            </Pressable>
+          </Animated.View>
         </View>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+      </View>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: "#fff" },
+  root: { flex: 1 },
   center: {
     flex: 1,
     justifyContent: "center",
@@ -243,80 +448,160 @@ const styles = StyleSheet.create({
     padding: 24,
   },
   header: {
+    backgroundColor: VisitmePalette.navy,
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: "#eee8f2",
+    gap: 12,
+    paddingHorizontal: 18,
+    paddingBottom: 16,
+    borderBottomLeftRadius: 26,
+    borderBottomRightRadius: 26,
   },
-  back: { color: "#7e22ce", fontSize: 36, lineHeight: 32, paddingRight: 12 },
-  headerText: { flex: 1 },
-  communityName: {
-    color: "#6d28d9",
-    fontSize: 11,
-    fontWeight: "800",
-    letterSpacing: 0.2,
-    marginBottom: 2,
-    textTransform: "uppercase",
+  backBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 99,
+    backgroundColor: "rgba(255,255,255,0.12)",
+    alignItems: "center",
+    justifyContent: "center",
   },
-  title: { color: "#21172a", fontSize: 18, fontWeight: "700" },
-  status: { color: "#6b6475", fontSize: 12, marginTop: 4 },
-  messageList: { flex: 1 },
-  messages: { padding: 16, gap: 10, flexGrow: 1 },
-  messageListFooter: { height: 24 },
-  messageRow: { alignItems: "flex-start", width: "100%" },
-  messageRowLocal: { alignItems: "flex-end" },
-  bubble: { maxWidth: "82%", borderRadius: 16, padding: 12 },
-  bubbleLocal: { backgroundColor: "#7e22ce", borderBottomRightRadius: 4 },
-  bubbleOther: { backgroundColor: "#f2edf5", borderBottomLeftRadius: 4 },
-  body: { color: "#21172a", fontSize: 16, lineHeight: 21 },
-  bodyLocal: { color: "white" },
-  messageMeta: {
+  headerTitle: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 17,
+    color: "#FFFFFF",
+    letterSpacing: -0.3,
+  },
+  statusRow: {
     flexDirection: "row",
-    justifyContent: "flex-end",
-    gap: 8,
-    marginTop: 5,
+    alignItems: "center",
+    gap: 6,
+    marginTop: 2,
   },
-  time: { color: "#877d8f", fontSize: 10 },
-  timeLocal: { color: "#ead9f8" },
-  retry: { color: "#f04438", fontSize: 11, fontWeight: "700" },
-  system: { alignItems: "center", paddingHorizontal: 20, paddingVertical: 8 },
-  systemText: {
-    color: "#7b7184",
+  liveDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  headerSub: {
+    fontFamily: VisitmeFonts.medium,
     fontSize: 12,
-    fontStyle: "italic",
-    textAlign: "center",
+    color: "#93B2E1",
+    flexShrink: 1,
   },
-  composer: {
-    flexDirection: "row",
-    alignItems: "flex-end",
-    gap: 8,
-    padding: 12,
-    borderTopWidth: 1,
-    borderTopColor: "#eee8f2",
-    backgroundColor: "#fff",
-  },
-  composerInput: {
+  skeletonMessages: {
     flex: 1,
-    maxHeight: 100,
-    borderWidth: 1,
-    borderColor: "#ddd4e4",
-    borderRadius: 20,
-    paddingHorizontal: 15,
-    paddingVertical: 10,
-    fontSize: 16,
-    color: "#21172a",
+    padding: 18,
+    gap: 14,
   },
-  send: {
-    backgroundColor: "#7e22ce",
-    borderRadius: 20,
+  messages: {
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    gap: 10,
+    flexGrow: 1,
+  },
+  messageRow: {
+    alignItems: "flex-start",
+    width: "100%",
+  },
+  messageRowLocal: {
+    alignItems: "flex-end",
+  },
+  bubble: {
+    maxWidth: "82%",
+    borderRadius: 22,
     paddingHorizontal: 15,
     paddingVertical: 11,
   },
-  sendText: { color: "white", fontWeight: "700" },
-  disabled: { opacity: 0.5 },
-  empty: { color: "#6b6475" },
-  error: { color: "#b42318", textAlign: "center", marginBottom: 12 },
-  link: { color: "#7e22ce", fontWeight: "700" },
+  body: {
+    fontFamily: VisitmeFonts.medium,
+    fontSize: 15,
+    lineHeight: 21,
+  },
+  messageMeta: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 5,
+  },
+  time: {
+    fontFamily: VisitmeFonts.semibold,
+    fontSize: 10.5,
+  },
+  retryRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  retry: {
+    fontFamily: VisitmeFonts.bold,
+    color: VisitmePalette.dangerSoft,
+    fontSize: 11,
+  },
+  system: {
+    alignItems: "center",
+    paddingVertical: 6,
+  },
+  systemPill: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  systemText: {
+    fontFamily: VisitmeFonts.semibold,
+    fontSize: 11.5,
+    textAlign: "center",
+  },
+  composerWrap: {
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  composerPill: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    gap: 8,
+    borderRadius: 28,
+    borderWidth: 1,
+    paddingLeft: 16,
+    paddingRight: 6,
+    paddingVertical: 6,
+  },
+  composerInput: {
+    flex: 1,
+    maxHeight: 110,
+    fontFamily: VisitmeFonts.medium,
+    fontSize: 15,
+    paddingVertical: 8,
+  },
+  sendCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  empty: {
+    fontFamily: VisitmeFonts.medium,
+    fontSize: 14,
+  },
+  errorText: {
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 14,
+    color: VisitmePalette.danger,
+    textAlign: "center",
+    marginBottom: 14,
+  },
+  retryBtn: {
+    backgroundColor: VisitmePalette.navy,
+    paddingHorizontal: 20,
+    paddingVertical: 11,
+    borderRadius: 999,
+  },
+  retryBtnText: {
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 13.5,
+    color: "#FFFFFF",
+  },
 });

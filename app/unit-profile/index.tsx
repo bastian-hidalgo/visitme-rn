@@ -1,4 +1,7 @@
 import { useResidentContext } from '@/components/contexts/ResidentContext';
+import { VisitmeSkeleton } from '@/components/resident/MotionPrimitives';
+import { VisitmePalette } from '@/constants/theme';
+import { useVisitmeTheme } from '@/hooks/use-visitme-theme';
 import { useHouseholdMembers } from '@/hooks/useHouseholdMembers';
 import { usePets } from '@/hooks/usePets';
 import { useRecurrentVisits } from '@/hooks/useRecurrentVisits';
@@ -6,6 +9,7 @@ import { useVehicles } from '@/hooks/useVehicles';
 import type { HouseholdMember, HouseholdMemberInput, Pet, PetInput, RecurrentVisit, RecurrentVisitInput, Vehicle, VehicleInput } from '@/types/unit-profile';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Stack, useRouter } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import { CalendarClock, Car, ChevronDown, Home, PawPrint, Plus, Users } from 'lucide-react-native';
 import { AnimatePresence, MotiView } from 'moti';
 import React, { useCallback, useRef, useState } from 'react';
@@ -41,10 +45,10 @@ interface SectionState {
 }
 
 const INITIAL_SECTIONS: SectionState[] = [
-  { key: 'pets', title: 'Mascotas', icon: PawPrint, color: '#f59e0b', expanded: false },
-  { key: 'household', title: 'Cargas Familiares', icon: Users, color: '#8b5cf6', expanded: false },
-  { key: 'vehicles', title: 'Vehículos', icon: Car, color: '#3b82f6', expanded: false },
-  { key: 'visits', title: 'Visitas Recurrentes', icon: CalendarClock, color: '#10b981', expanded: false },
+  { key: 'pets', title: 'Mascotas', icon: PawPrint, color: '#E65A3B', expanded: false },
+  { key: 'household', title: 'Cargas Familiares', icon: Users, color: '#1849B2', expanded: false },
+  { key: 'vehicles', title: 'Vehículos', icon: Car, color: '#0D2245', expanded: false },
+  { key: 'visits', title: 'Visitas Recurrentes', icon: CalendarClock, color: '#0E9F6E', expanded: false },
 ];
 
 const SINGULAR_TITLES: Record<SectionKey, string> = {
@@ -60,12 +64,18 @@ const sectionLayoutTransition = LinearTransition.springify()
   .mass(0.9);
 
 export default function UnitProfileScreen() {
-  const { residentDepartments } = useResidentContext();
+  const theme = useVisitmeTheme();
+  const { residentDepartments, selectedDepartmentId } = useResidentContext();
   const insets = useSafeAreaInsets();
   const router = useRouter();
 
-  // Obtener el primer department_id del residente
-  const departmentId = residentDepartments.length > 0 ? residentDepartments[0].department_id : null;
+  // Usar departamento seleccionado o primero disponible
+  const departmentId =
+    selectedDepartmentId !== 'all'
+      ? selectedDepartmentId
+      : residentDepartments.length > 0
+        ? residentDepartments[0].department_id
+        : null;
 
   // Hooks para cada entidad
   const { pets, loading: loadingPets, createPet, updatePet, confirmDelete: confirmDeletePet, refresh: refreshPets } = usePets(departmentId);
@@ -303,24 +313,25 @@ export default function UnitProfileScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+    <View style={[styles.safeArea, { backgroundColor: theme.background }]}>
       <Stack.Screen options={{ headerShown: false }} />
+      <StatusBar style="light" translucent />
       
-      {/* Header con gradiente elegante */}
+      {/* Header Deep Navy Visitme */}
       <LinearGradient
-        colors={['#7C3AED', '#5B21B6']}
+        colors={[VisitmePalette.navy, VisitmePalette.navySoft]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
-        style={[styles.header, { paddingTop: insets.top + 8 }]}
+        style={[styles.header, { paddingTop: insets.top + 10 }]}
       >
         <View style={styles.headerContent}>
           <Pressable onPress={() => router.back()} style={styles.pillButton}>
-            <Text style={styles.pillButtonText}>← Volver al inicio</Text>
+            <Text style={styles.pillButtonText}>← Volver</Text>
           </Pressable>
           <View style={styles.headerTop}>
             <View style={styles.headerIconContainer}>
               <View style={styles.headerIcon}>
-                <Home size={24} color="#7c3aed" />
+                <Home size={24} color={VisitmePalette.navy} />
               </View>
             </View>
             <View style={styles.headerTitles}>
@@ -357,36 +368,47 @@ export default function UnitProfileScreen() {
         
         {/* Forma decorativa inferior */}
         <View style={styles.headerWave}>
-          <View style={styles.headerWaveInner} />
+          <View
+            style={[
+              styles.headerWaveInner,
+              { backgroundColor: theme.background },
+            ]}
+          />
         </View>
       </LinearGradient>
 
-      <View style={styles.container}>
-        {/* Lista de secciones */}
+      <View style={[styles.container, { backgroundColor: theme.background }]}>
+        {isLoading &&
+        pets.length === 0 &&
+        members.length === 0 &&
+        vehicles.length === 0 &&
+        visits.length === 0 ? (
+          <View style={{ padding: 18, gap: 12 }}>
+            {[0, 1, 2, 3].map((i) => (
+              <VisitmeSkeleton key={i} height={74} borderRadius={22} />
+            ))}
+          </View>
+        ) : (
         <FlatList
           ref={flatListRef}
           data={sections}
           keyExtractor={(item) => item.key}
           renderItem={({ item }) => renderSection(item)}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: Math.max(insets.bottom + 24, 36) },
+          ]}
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
               onRefresh={onRefresh}
-              tintColor="#7c3aed"
-              colors={['#7c3aed']}
+              tintColor={theme.tint}
+              colors={[VisitmePalette.cobalt]}
             />
           }
-          ListEmptyComponent={
-            isLoading ? (
-              <View style={styles.loadingContainer}>
-                <ActivityIndicator size="large" color="#7c3aed" />
-                <Text style={styles.loadingText}>Cargando...</Text>
-              </View>
-            ) : null
-          }
         />
+        )}
       </View>
 
       {/* Modales */}
@@ -418,18 +440,18 @@ export default function UnitProfileScreen() {
         visit={editingItem as RecurrentVisit | null}
         departmentId={departmentId}
       />
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#FAF7F2',
   },
   container: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#FAF7F2',
   },
   header: {
     paddingBottom: 0,

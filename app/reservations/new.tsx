@@ -1,15 +1,18 @@
 import ReservationWizard from "@/components/resident/reservations/ReservationWizard";
 import { SKIP_COMMUNITY_AUTO_REDIRECT_KEY } from "@/constants/storageKeys";
+import { useVisitmeTheme } from "@/hooks/use-visitme-theme";
 import { useSupabaseAuth } from "@/providers/supabase-auth-provider";
 import { useUser } from "@/providers/user-provider";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 import React, { useEffect, useState } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Toast from "react-native-toast-message";
 
 export default function NewReservationPage() {
+  const theme = useVisitmeTheme();
   const { session, isLoading: authLoading } = useSupabaseAuth();
   const {
     id,
@@ -72,14 +75,23 @@ export default function NewReservationPage() {
 
   if (authLoading || userLoading || !allowed) {
     return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#7e22ce" />
+      <View
+        style={[
+          styles.loadingContainer,
+          { backgroundColor: theme.background },
+        ]}
+      >
+        <ActivityIndicator size="large" color={theme.tint} />
       </View>
     );
   }
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView
+      style={[styles.safeArea, { backgroundColor: theme.background }]}
+      edges={["top", "left", "right"]}
+    >
+      <StatusBar style={theme.mode === "dark" ? "light" : "dark"} />
       <ReservationWizard onExit={() => router.back()} />
       <Toast />
     </SafeAreaView>

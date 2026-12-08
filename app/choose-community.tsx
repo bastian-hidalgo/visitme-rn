@@ -1,35 +1,51 @@
 import { useResidentContext } from "@/components/contexts/ResidentContext";
-import { ThemedText } from "@/components/themed-text";
-import { ThemedView } from "@/components/themed-view";
-import { supabase } from "@/lib/supabase";
-import { useSupabaseAuth } from "@/providers/supabase-auth-provider";
-import { useUser } from "@/providers/user-provider";
 import {
-  useCrashlytics,
-  useUserActionTracking,
+  SmoothReveal,
+  TactilePressable,
+  VisitmeSkeleton,
+} from "@/components/resident/MotionPrimitives";
+import { VisitmeLockMark } from "@/components/resident/VisitmeLockMark";
+import {
+  pickHeroBackground,
+  VisitmeFonts,
+  VisitmePalette,
+} from "@/constants/theme";
+import { useVisitmeTheme } from "@/hooks/use-visitme-theme";
+import {
   recordError,
   reportSupabaseError,
+  useCrashlytics,
+  useUserActionTracking,
 } from "@/lib/monitoring";
+import { supabase } from "@/lib/supabase";
+import { now } from "@/lib/time";
+import { useSupabaseAuth } from "@/providers/supabase-auth-provider";
+import { useUser } from "@/providers/user-provider";
 import type { CommunityMembershipRow } from "@/types/communities";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as Haptics from "expo-haptics";
+import { Image } from "expo-image";
+import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { StatusBar } from "expo-status-bar";
+import {
+  Building2,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  LogOut,
+} from "lucide-react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  Animated,
-  Image,
-  KeyboardAvoidingView,
-  Platform,
+  Pressable,
+  ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
-  useColorScheme,
-  useWindowDimensions,
 } from "react-native";
-
-const AnimatedImage = Animated.createAnimatedComponent(Image);
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 const SELECTED_COMMUNITY_KEY = "selected_community";
 const SELECTED_COMMUNITY_ID_KEY = "selected_community_id";
@@ -65,31 +81,24 @@ export default function ChooseCommunityScreen() {
     refreshSurveys,
   } = useResidentContext();
   const router = useRouter();
-  const colorScheme = useColorScheme();
-  const isDarkMode = colorScheme === "dark";
+  const theme = useVisitmeTheme();
+  const insets = useSafeAreaInsets();
 
-  // Crashlytics hooks
-  const { addBreadcrumb, safeAsync } = useCrashlytics();
+  const { addBreadcrumb } = useCrashlytics();
   const { addBreadcrumb: addActionBreadcrumb } = useUserActionTracking();
 
   const [communities, setCommunities] = useState<CommunityOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectingId, setSelectingId] = useState<string | null>(null);
-
-  const scrollY = useRef(new Animated.Value(0)).current;
+  const [heroBg] = useState<number>(() => pickHeroBackground(now().hour()));
   const hasSelectedRef = useRef(false);
-  const { height: windowHeight } = useWindowDimensions();
 
   useFocusEffect(
     useCallback(() => {
       resetCommunityData({ loadingState: false });
-
       return () => {
-        if (hasSelectedRef.current) {
-          return;
-        }
-
+        if (hasSelectedRef.current) return;
         resetCommunityData({ loadingState: true });
         fetchAlerts();
         fetchReservations();
@@ -111,8 +120,6 @@ export default function ChooseCommunityScreen() {
     setLoading(true);
     setError(null);
     setCommunities([]);
-
-    // Breadcrumb: inicio de carga
     addBreadcrumb("Loading communities", "data_fetch");
 
     try {
@@ -150,15 +157,12 @@ export default function ChooseCommunityScreen() {
 
       if (formatted.length === 0) {
         setError("No encontramos comunidades asociadas a tu cuenta.");
-        addBreadcrumb("No communities found for user", "data_fetch");
         return;
       }
 
       setCommunities(formatted);
-      addBreadcrumb(`Loaded ${formatted.length} communities`, "data_fetch");
     } catch (err) {
       recordError(err as Error, "choose-community.loadCommunities");
-      console.error("[choose-community] loadCommunities error", err);
       setError("No pudimos cargar tus comunidades. Intenta nuevamente.");
     } finally {
       setLoading(false);
@@ -166,14 +170,14 @@ export default function ChooseCommunityScreen() {
   }, [session, router, addBreadcrumb]);
 
   useEffect(() => {
-    if (!authLoading) loadCommunities();
+    if (!authLoading) void loadCommunities();
   }, [authLoading, loadCommunities]);
 
   const handleSelect = async (community: CommunityOption) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setSelectingId(community.id);
     hasSelectedRef.current = true;
 
-    // Breadcrumbs para tracking de acción
     addActionBreadcrumb("Community selected", {
       communityId: community.id,
       communityName: community.name,
@@ -182,15 +186,6 @@ export default function ChooseCommunityScreen() {
     const isSameCommunity =
       (!!activeCommunityId && community.id === activeCommunityId) ||
       (!!activeCommunitySlug && community.slug === activeCommunitySlug);
-
-    const triggerResidentRefresh = () =>
-      Promise.all([
-        fetchAlerts(),
-        fetchReservations(),
-        fetchVisits(),
-        fetchPackages(),
-        refreshSurveys(),
-      ]);
 
     resetCommunityData({ loadingState: true });
 
@@ -208,21 +203,23 @@ export default function ChooseCommunityScreen() {
       await AsyncStorage.removeItem(SKIP_COMMUNITY_AUTO_REDIRECT_KEY);
 
       if (isSameCommunity) {
-        triggerResidentRefresh().catch((err) => {
+        Promise.all([
+          fetchAlerts(),
+          fetchReservations(),
+          fetchVisits(),
+          fetchPackages(),
+          refreshSurveys(),
+        ]).catch((err) => {
           recordError(err as Error, "choose-community.refreshAfterSelect");
-          console.error("[choose-community] refresh error", err);
         });
       }
 
-      // Reemplazar el selector evita volver a otra instancia de
-      // choose-community si la pantalla quedó duplicada en el historial.
       router.replace({
         pathname: "/(tabs)",
         params: { community: community.slug },
       });
     } catch (err) {
       recordError(err as Error, "choose-community.handleSelect");
-      console.error("[choose-community] handleSelect error", err);
       Alert.alert(
         "Ups, algo falló",
         "No pudimos ingresar a la comunidad seleccionada.",
@@ -233,239 +230,308 @@ export default function ChooseCommunityScreen() {
   };
 
   const handleSignOut = async () => {
-    // Breadcrumb para tracking de sign out
     addActionBreadcrumb("User signed out from choose-community");
-
     try {
       await supabase.auth.signOut();
     } catch (err) {
       recordError(err as Error, "choose-community.signOut");
-      console.error("[choose-community] signOut error", err);
     } finally {
       await AsyncStorage.multiRemove(SESSION_CACHE_KEYS);
       router.replace("/login");
     }
   };
 
-  const parallaxOffset = scrollY.interpolate({
-    inputRange: [-180, 0, 240],
-    outputRange: [-90, 0, 60],
-    extrapolate: "clamp",
-  });
-
-  if (authLoading || loading) {
-    return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#6C5CE7" />
-        <Text style={styles.loadingText}>Cargando tus comunidades...</Text>
-      </View>
-    );
-  }
-
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.select({ ios: "padding", android: "height" })}
-      style={{ flex: 1, backgroundColor: "#0f172a" }}
-    >
-      <Animated.ScrollView
-        style={{ flex: 1 }}
-        contentContainerStyle={[
-          styles.scrollContent,
-          { minHeight: windowHeight },
-        ]}
-        keyboardShouldPersistTaps="handled"
-        bounces={false}
-        onScroll={Animated.event(
-          [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-          {
-            useNativeDriver: true,
-          },
-        )}
-        scrollEventThrottle={16}
-      >
-        <View style={[styles.background, { minHeight: windowHeight }]}>
-          {/* Fondo parallax */}
-          <View pointerEvents="none" style={styles.decorations}>
-            <AnimatedImage
-              source={require("@/assets/backgrounds/loading-illustration.webp")}
-              style={[
-                styles.backgroundImage,
-                {
-                  transform: [{ scale: 1.16 }, { translateY: parallaxOffset }],
-                },
-              ]}
-              resizeMode="cover"
-            />
-          </View>
+    <View style={[styles.root, { backgroundColor: theme.background }]}>
+      <StatusBar style="light" translucent />
 
-          {/* Card principal */}
-          <View style={[styles.contentWrapper, { minHeight: windowHeight }]}>
-            <ThemedView
-              lightColor="#ffffff"
-              darkColor="#111827"
-              style={[styles.card, styles.cardDark]}
+      {/* Deep Navy Architectural Hero */}
+      <View style={[styles.hero, { paddingTop: insets.top + 12 }]}>
+        <Image source={heroBg} style={styles.heroBg} contentFit="cover" />
+        <LinearGradient
+          colors={[
+            "rgba(13, 34, 69, 0.94)",
+            "rgba(13, 34, 69, 0.78)",
+            "rgba(13, 34, 69, 0.60)",
+          ]}
+          locations={[0, 0.55, 1]}
+          style={StyleSheet.absoluteFill}
+        />
+
+        <View style={styles.heroTop}>
+          {router.canGoBack() ? (
+            <Pressable
+              onPress={() => router.back()}
+              accessibilityLabel="Volver"
+              hitSlop={10}
+              style={styles.heroBack}
             >
-              {/* Logo dinámico */}
-              <View style={styles.logoContainer}>
-                <Image
-                  source={
-                    isDarkMode
-                      ? require("@/assets/logo-white.png") // 🌙 versión nocturna
-                      : require("@/assets/logo.png") // ☀️ versión normal
-                  }
-                  style={styles.logo}
-                  resizeMode="contain"
-                />
-              </View>
-
-              <ThemedText
-                type="title"
-                style={isDarkMode ? styles.titleDark : styles.title}
-              >
-                Elige tu comunidad
-              </ThemedText>
-              <ThemedText
-                style={isDarkMode ? styles.subtitleDark : styles.subtitle}
-              >
-                Selecciona la comunidad a la que deseas ingresar para continuar.
-              </ThemedText>
-
-              {error ? (
-                <View style={styles.errorBox}>
-                  <Text style={styles.errorText}>{error}</Text>
-                  <TouchableOpacity
-                    onPress={loadCommunities}
-                    style={styles.retryButton}
-                  >
-                    <Text style={styles.retryText}>Reintentar</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : (
-                <View style={styles.communityList}>
-                  {communities.map((c) => (
-                    <TouchableOpacity
-                      key={c.id}
-                      onPress={() => handleSelect(c)}
-                      disabled={!!selectingId && selectingId !== c.id}
-                      style={styles.communityButton}
-                      activeOpacity={0.9}
-                    >
-                      <Text style={styles.communityName}>{c.name}</Text>
-                      {selectingId === c.id ? (
-                        <ActivityIndicator size="small" color="#6C5CE7" />
-                      ) : (
-                        <Text style={styles.enterText}>Ingresar</Text>
-                      )}
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              )}
-
-              <TouchableOpacity onPress={handleSignOut}>
-                <Text style={styles.signOutText}>Usar otra cuenta</Text>
-              </TouchableOpacity>
-            </ThemedView>
-          </View>
+              <ChevronLeft size={20} color="#FFFFFF" />
+            </Pressable>
+          ) : (
+            <View style={styles.brandRow}>
+              <VisitmeLockMark size={22} />
+              <Text style={styles.brandText}>Visitme</Text>
+            </View>
+          )}
         </View>
-      </Animated.ScrollView>
-    </KeyboardAvoidingView>
+
+        <Text style={styles.heroTitle}>Elige tu comunidad</Text>
+        <Text style={styles.heroSub}>
+          Selecciona el edificio o condominio con el que quieres operar hoy.
+        </Text>
+      </View>
+
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: Math.max(insets.bottom + 28, 40) },
+        ]}
+      >
+        {authLoading || loading ? (
+          <View style={{ gap: 12 }}>
+            {[0, 1, 2].map((i) => (
+              <VisitmeSkeleton key={i} height={74} borderRadius={22} />
+            ))}
+          </View>
+        ) : error ? (
+          <SmoothReveal distance={10}>
+            <View
+              style={[
+                styles.errorCard,
+                { backgroundColor: theme.card, borderColor: theme.line },
+              ]}
+            >
+              <Text style={[styles.errorText, { color: VisitmePalette.danger }]}>
+                {error}
+              </Text>
+              <TactilePressable
+                onPress={loadCommunities}
+                style={styles.retryBtn}
+              >
+                <Text style={styles.retryText}>Reintentar</Text>
+              </TactilePressable>
+            </View>
+          </SmoothReveal>
+        ) : (
+          <View style={{ gap: 12 }}>
+            {communities.map((c, idx) => {
+              const isCurrent =
+                c.id === activeCommunityId || c.slug === activeCommunitySlug;
+              const isBusy = selectingId === c.id;
+              return (
+                <SmoothReveal
+                  key={c.id}
+                  delay={Math.min(idx * 50, 200)}
+                  distance={12}
+                >
+                  <TactilePressable
+                    onPress={() => void handleSelect(c)}
+                    disabled={Boolean(selectingId) && !isBusy}
+                    style={[
+                      styles.commCard,
+                      {
+                        backgroundColor: theme.card,
+                        borderColor: isCurrent
+                          ? VisitmePalette.cobalt
+                          : theme.line,
+                        borderWidth: isCurrent ? 1.5 : 1,
+                      },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.commIcon,
+                        {
+                          backgroundColor: isCurrent
+                            ? VisitmePalette.navy
+                            : theme.cardSubtle,
+                        },
+                      ]}
+                    >
+                      <Building2
+                        size={20}
+                        color={isCurrent ? "#FFFFFF" : theme.tint}
+                      />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.commName, { color: theme.ink }]}>
+                        {c.name}
+                      </Text>
+                      <Text style={[styles.commMeta, { color: theme.muted }]}>
+                        {isCurrent ? "Comunidad activa" : "Tocar para ingresar"}
+                      </Text>
+                    </View>
+                    {isBusy ? (
+                      <ActivityIndicator size="small" color={theme.tint} />
+                    ) : isCurrent ? (
+                      <View style={styles.activeCheck}>
+                        <Check size={14} color="#FFFFFF" strokeWidth={3} />
+                      </View>
+                    ) : (
+                      <ChevronRight size={18} color={theme.muted} />
+                    )}
+                  </TactilePressable>
+                </SmoothReveal>
+              );
+            })}
+          </View>
+        )}
+
+        <TactilePressable
+          onPress={handleSignOut}
+          style={[
+            styles.signOutBtn,
+            { backgroundColor: theme.card, borderColor: theme.line },
+          ]}
+        >
+          <LogOut size={16} color={VisitmePalette.danger} />
+          <Text style={styles.signOutText}>Cerrar sesión</Text>
+        </TactilePressable>
+      </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  scrollContent: { flexGrow: 1 },
-  background: { flex: 1, overflow: "hidden" },
-  decorations: { ...StyleSheet.absoluteFillObject },
-  backgroundImage: { ...StyleSheet.absoluteFillObject, opacity: 0.55 },
-  contentWrapper: {
-    flex: 1,
-    paddingHorizontal: 24,
-    paddingVertical: 48,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  card: {
-    borderRadius: 24,
-    padding: 32,
-    gap: 24,
-    maxWidth: 420,
-    width: "100%",
-    alignSelf: "center",
-    shadowColor: "#1f2937",
-    shadowOpacity: 0.08,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 10 },
-    elevation: 6,
-  },
-  cardDark: { borderWidth: 1, borderColor: "#1f2937", shadowOpacity: 0.25 },
-  logoContainer: { alignItems: "center", gap: 12 },
-  logo: { width: 180, height: 52, borderRadius: 16 },
-  title: {
-    textAlign: "center",
-    fontSize: 24,
-    fontWeight: "700",
-    color: "#333",
-  },
-  titleDark: {
-    textAlign: "center",
-    fontSize: 24,
-    fontWeight: "700",
-    color: "#fff",
-  },
-  subtitle: { textAlign: "center", color: "#333", fontSize: 14 },
-  subtitleDark: { textAlign: "center", color: "#fff", fontSize: 14 },
-  communityList: { width: "100%", gap: 12 },
-  communityButton: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    backgroundColor: "rgba(30,41,59,0.85)",
-    borderColor: "#334155",
-    borderWidth: 1,
-    borderRadius: 16,
-    paddingVertical: 16,
-    paddingHorizontal: 16,
-  },
-  communityName: { fontSize: 16, fontWeight: "600", color: "#fff" },
-  enterText: {
-    backgroundColor: "#6C5CE7",
-    fontWeight: "600",
-    fontSize: 14,
-    padding: 4,
-    color: "#fff",
-    borderRadius: 8,
+  root: { flex: 1 },
+  hero: {
+    backgroundColor: VisitmePalette.navy,
+    paddingHorizontal: 20,
+    paddingBottom: 24,
+    borderBottomLeftRadius: 30,
+    borderBottomRightRadius: 30,
     overflow: "hidden",
-    paddingHorizontal: 8,
+    position: "relative",
+  },
+  heroBg: {
+    ...StyleSheet.absoluteFillObject,
+    opacity: 0.65,
+  },
+  heroTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 16,
+  },
+  heroBack: {
+    width: 38,
+    height: 38,
+    borderRadius: 99,
+    backgroundColor: "rgba(255,255,255,0.14)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  brandRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  miniLock: {
+    width: 22,
+    height: 25,
+    borderRadius: 8,
+    backgroundColor: VisitmePalette.coral,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  miniLockHole: {
+    width: 6,
+    height: 9,
+    borderRadius: 3,
+    backgroundColor: VisitmePalette.navy,
+  },
+  brandText: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 18,
+    color: "#FFFFFF",
+    letterSpacing: -0.4,
+  },
+  heroTitle: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 28,
+    letterSpacing: -0.7,
+    color: "#FFFFFF",
+  },
+  heroSub: {
+    fontFamily: VisitmeFonts.medium,
+    fontSize: 13.5,
+    color: "#93B2E1",
+    marginTop: 4,
+    lineHeight: 19,
+  },
+  content: {
+    padding: 18,
+    gap: 18,
+  },
+  commCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 13,
+    borderRadius: 22,
+    padding: 15,
+    minHeight: 74,
+  },
+  commIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  commName: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 15.5,
+  },
+  commMeta: {
+    fontFamily: VisitmeFonts.medium,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  activeCheck: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: VisitmePalette.cobalt,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  errorCard: {
+    borderRadius: 22,
+    borderWidth: 1,
+    padding: 20,
+    gap: 12,
+    alignItems: "center",
+  },
+  errorText: {
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 14,
+    textAlign: "center",
+  },
+  retryBtn: {
+    backgroundColor: VisitmePalette.navy,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 999,
+  },
+  retryText: {
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 13.5,
+    color: "#FFFFFF",
+  },
+  signOutBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderRadius: 18,
+    borderWidth: 1,
+    minHeight: 48,
+    marginTop: 6,
   },
   signOutText: {
-    marginTop: 24,
-    textAlign: "center",
+    fontFamily: VisitmeFonts.bold,
     fontSize: 14,
-    color: "#9CA3AF",
-    textDecorationLine: "underline",
+    color: VisitmePalette.danger,
   },
-  errorBox: {
-    backgroundColor: "rgba(244,63,94,0.1)",
-    borderColor: "rgba(244,63,94,0.4)",
-    borderWidth: 1,
-    borderRadius: 16,
-    padding: 12,
-    marginTop: 16,
-    alignItems: "center",
-  },
-  errorText: { color: "#fecdd3", textAlign: "center", marginBottom: 8 },
-  retryButton: {
-    backgroundColor: "#6C5CE7",
-    borderRadius: 12,
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-  },
-  retryText: { color: "#fff", fontWeight: "600" },
-  loadingContainer: {
-    flex: 1,
-    backgroundColor: "#0f172a",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  loadingText: { color: "#CBD5F5", marginTop: 12 },
 });

@@ -32,10 +32,10 @@ if (fs.existsSync(appConfigPath)) {
   let appConfigContent = fs.readFileSync(appConfigPath, "utf8");
 
   // Update version string
-  const versionRegex = /version:\s*'[^']*'/;
+  const versionRegex = /version:\s*['"][^'"]*['"]/;
   appConfigContent = appConfigContent.replace(
     versionRegex,
-    `version: '${newVersion}'`,
+    `version: "${newVersion}"`,
   );
 
   // Also increment versionCode (recommended for Android builds)

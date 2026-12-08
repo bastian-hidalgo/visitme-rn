@@ -1,5 +1,20 @@
+import {
+  SmoothReveal,
+  TactilePressable,
+  VisitmeSkeleton,
+} from "@/components/resident/MotionPrimitives";
+import { VisitmeFonts, VisitmePalette } from "@/constants/theme";
+import { useVisitmeTheme } from "@/hooks/use-visitme-theme";
+import { chatApi } from "@/lib/chat/api";
+import { supabase } from "@/lib/supabase";
+import { useSupabaseAuth } from "@/providers/supabase-auth-provider";
+import { useUser } from "@/providers/user-provider";
+import type { CommunityMembershipRow } from "@/types/communities";
 import * as Crypto from "expo-crypto";
+import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import { ArrowUpRight, Check, ChevronLeft } from "lucide-react-native";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -12,16 +27,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import {
-  SafeAreaView,
-  useSafeAreaInsets,
-} from "react-native-safe-area-context";
-
-import { chatApi } from "@/lib/chat/api";
-import { supabase } from "@/lib/supabase";
-import { useSupabaseAuth } from "@/providers/supabase-auth-provider";
-import { useUser } from "@/providers/user-provider";
-import type { CommunityMembershipRow } from "@/types/communities";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 type CommunityOption = {
   id: string;
@@ -38,6 +44,7 @@ const categories = [
 
 export default function NewChatScreen() {
   const router = useRouter();
+  const theme = useVisitmeTheme();
   const insets = useSafeAreaInsets();
   const { session, isLoading: authLoading } = useSupabaseAuth();
   const { communityId: activeCommunityId, communityName: activeCommunityName } =
@@ -131,11 +138,6 @@ export default function NewChatScreen() {
 
     setSubmitting(true);
     setError(null);
-    console.log("[NewChat] Creating conversation", {
-      communityId,
-      communityName: selectedCommunity?.name ?? null,
-      category,
-    });
 
     try {
       const conversation = await chatApi.createConversation({
@@ -149,6 +151,7 @@ export default function NewChatScreen() {
           (clientMessageIdRef.current = Crypto.randomUUID()),
       });
       clientMessageIdRef.current = null;
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       router.replace({
         pathname: "/chat/[id]" as never,
         params: { id: conversation.id },
@@ -177,213 +180,335 @@ export default function NewChatScreen() {
 
   return (
     <KeyboardAvoidingView
-      style={styles.flex}
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
-      keyboardVerticalOffset={Platform.OS === "ios" ? insets.top : 0}
+      style={[styles.root, { backgroundColor: theme.background }]}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
-        <ScrollView
-          contentContainerStyle={styles.container}
-          keyboardShouldPersistTaps="handled"
-        >
-          <Pressable onPress={() => router.back()}>
-            <Text style={styles.back}>‹ Volver</Text>
-          </Pressable>
-          <Text style={styles.title}>Nueva conversación</Text>
-          <Text style={styles.help}>
-            Cuéntanos en qué podemos ayudarte. No uses este chat para
-            emergencias.
-          </Text>
+      <StatusBar style={theme.mode === "dark" ? "light" : "dark"} />
 
-          <Text style={styles.label}>Comunidad</Text>
-          {communitiesLoading ? (
-            <View style={styles.communityLoading}>
-              <ActivityIndicator color="#7e22ce" />
-              <Text style={styles.communityLoadingText}>
-                Cargando tus comunidades…
+      {/* Header */}
+      <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
+        <Pressable
+          onPress={() => router.back()}
+          accessibilityLabel="Volver"
+          hitSlop={10}
+          style={[
+            styles.backBtn,
+            { backgroundColor: theme.card, borderColor: theme.line },
+          ]}
+        >
+          <ChevronLeft size={20} color={theme.ink} />
+        </Pressable>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.title, { color: theme.ink }]}>
+            Nueva consulta
+          </Text>
+          <Text style={[styles.subtitle, { color: theme.muted }]}>
+            {selectedCommunity?.name || activeCommunityName || "Conserjería"}
+          </Text>
+        </View>
+      </View>
+
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: Math.max(insets.bottom + 110, 130) },
+        ]}
+      >
+        {communitiesLoading ? (
+          <View style={{ gap: 14 }}>
+            <VisitmeSkeleton height={48} borderRadius={16} />
+            <VisitmeSkeleton height={220} borderRadius={24} />
+          </View>
+        ) : (
+          <>
+            {communities.length > 1 && (
+              <SmoothReveal delay={20} distance={10}>
+                <Text style={[styles.sectionLabel, { color: theme.muted }]}>
+                  Comunidad
+                </Text>
+                <View style={styles.chipWrap}>
+                  {communities.map((c) => {
+                    const active = c.id === communityId;
+                    return (
+                      <Pressable
+                        key={c.id}
+                        onPress={() => {
+                          void Haptics.selectionAsync();
+                          setCommunityId(c.id);
+                        }}
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor: active
+                              ? VisitmePalette.navy
+                              : theme.card,
+                            borderColor: active
+                              ? VisitmePalette.navy
+                              : theme.line,
+                          },
+                        ]}
+                      >
+                        {active && <Check size={14} color="#FFFFFF" />}
+                        <Text
+                          style={[
+                            styles.chipText,
+                            { color: active ? "#FFFFFF" : theme.ink },
+                          ]}
+                        >
+                          {c.name}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </SmoothReveal>
+            )}
+
+            <SmoothReveal delay={50} distance={10}>
+              <Text style={[styles.sectionLabel, { color: theme.muted }]}>
+                Categoría
               </Text>
-            </View>
-          ) : communities.length === 0 ? (
-            <Text style={styles.communityEmpty}>
-              No encontramos comunidades asociadas a tu cuenta.
-            </Text>
-          ) : (
-            <View style={styles.communities}>
-              {communities.map((community) => {
-                const selected = community.id === communityId;
-                return (
-                  <Pressable
-                    key={community.id}
-                    onPress={() => setCommunityId(community.id)}
-                    style={[
-                      styles.community,
-                      selected && styles.communitySelected,
-                    ]}
-                  >
-                    <Text
+              <View style={styles.chipWrap}>
+                {categories.map((item) => {
+                  const active = category === item.value;
+                  return (
+                    <Pressable
+                      key={item.value}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        setCategory(item.value);
+                      }}
                       style={[
-                        styles.communityText,
-                        selected && styles.communityTextSelected,
+                        styles.chip,
+                        {
+                          backgroundColor: active
+                            ? VisitmePalette.navy
+                            : theme.card,
+                          borderColor: active
+                            ? VisitmePalette.navy
+                            : theme.line,
+                        },
                       ]}
                     >
-                      {community.name}
-                    </Text>
-                    {selected && <Text style={styles.selectedMark}>✓</Text>}
-                  </Pressable>
-                );
-              })}
-            </View>
-          )}
-          {selectedCommunity && communities.length > 1 && (
-            <Text style={styles.selectedCommunityHint}>
-              Esta conversación será atendida por {selectedCommunity.name}.
-            </Text>
-          )}
-          {communities.length === 1 &&
-            !selectedCommunity &&
-            activeCommunityName && (
-              <Text style={styles.selectedCommunityHint}>
-                {activeCommunityName}
-              </Text>
-            )}
+                      <Text
+                        style={[
+                          styles.chipText,
+                          { color: active ? "#FFFFFF" : theme.ink },
+                        ]}
+                      >
+                        {item.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </SmoothReveal>
 
-          <Text style={styles.label}>Categoría</Text>
-          <View style={styles.categories}>
-            {categories.map((item) => (
-              <Pressable
-                key={item.value}
-                onPress={() => setCategory(item.value)}
+            <SmoothReveal delay={95} distance={12}>
+              <View
                 style={[
-                  styles.category,
-                  category === item.value && styles.categorySelected,
+                  styles.card,
+                  { backgroundColor: theme.card, borderColor: theme.line },
                 ]}
               >
-                <Text
-                  style={[
-                    styles.categoryText,
-                    category === item.value && styles.categoryTextSelected,
-                  ]}
-                >
-                  {item.label}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
+                <View style={styles.field}>
+                  <Text style={[styles.label, { color: theme.ink }]}>
+                    Asunto{" "}
+                    <Text style={{ color: theme.muted, fontWeight: "400" }}>
+                      (opcional)
+                    </Text>
+                  </Text>
+                  <TextInput
+                    value={subject}
+                    onChangeText={setSubject}
+                    placeholder="Ej. Consulta sobre visitas"
+                    placeholderTextColor={theme.muted}
+                    maxLength={120}
+                    style={[
+                      styles.input,
+                      {
+                        backgroundColor: theme.cardSubtle,
+                        borderColor: theme.line,
+                        color: theme.ink,
+                      },
+                    ]}
+                  />
+                </View>
 
-          <Text style={styles.label}>Asunto (opcional)</Text>
-          <TextInput
-            value={subject}
-            onChangeText={setSubject}
-            style={styles.input}
-            placeholder="Ej. Consulta sobre visitas"
-            placeholderTextColor="#978d9f"
-            maxLength={120}
-          />
-          <Text style={styles.label}>Mensaje</Text>
-          <TextInput
-            value={body}
-            onChangeText={setBody}
-            style={[styles.input, styles.textarea]}
-            placeholder="Escribe tu consulta"
-            placeholderTextColor="#978d9f"
-            multiline
-            textAlignVertical="top"
-            maxLength={4000}
-          />
-          {error && <Text style={styles.error}>{error}</Text>}
-          <Pressable
-            disabled={submitting || communitiesLoading || !communityId}
-            onPress={() => void submit()}
-            style={[
-              styles.submit,
-              (submitting || communitiesLoading || !communityId) &&
-                styles.disabled,
-            ]}
-          >
-            {submitting ? (
-              <ActivityIndicator color="white" />
-            ) : (
+                <View style={styles.field}>
+                  <Text style={[styles.label, { color: theme.ink }]}>
+                    Mensaje
+                  </Text>
+                  <TextInput
+                    value={body}
+                    onChangeText={setBody}
+                    placeholder="Cuéntanos en qué podemos ayudarte..."
+                    placeholderTextColor={theme.muted}
+                    multiline
+                    textAlignVertical="top"
+                    maxLength={4000}
+                    style={[
+                      styles.input,
+                      styles.textarea,
+                      {
+                        backgroundColor: theme.cardSubtle,
+                        borderColor: theme.line,
+                        color: theme.ink,
+                      },
+                    ]}
+                  />
+                </View>
+
+                {error && <Text style={styles.error}>{error}</Text>}
+              </View>
+            </SmoothReveal>
+          </>
+        )}
+      </ScrollView>
+
+      <View
+        style={[
+          styles.stickyFooter,
+          {
+            backgroundColor: theme.background,
+            borderTopColor: theme.line,
+            paddingBottom: Math.max(insets.bottom + 12, 20),
+          },
+        ]}
+      >
+        <TactilePressable
+          disabled={submitting || communitiesLoading || !communityId}
+          onPress={() => void submit()}
+          style={[
+            styles.submitBtn,
+            (submitting || communitiesLoading || !communityId) && {
+              opacity: 0.45,
+            },
+          ]}
+        >
+          {submitting ? (
+            <ActivityIndicator color={VisitmePalette.yellowInk} />
+          ) : (
+            <>
               <Text style={styles.submitText}>Enviar consulta</Text>
-            )}
-          </Pressable>
-        </ScrollView>
-      </SafeAreaView>
+              <ArrowUpRight
+                size={17}
+                color={VisitmePalette.yellowInk}
+                strokeWidth={2.5}
+              />
+            </>
+          )}
+        </TactilePressable>
+      </View>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: "#fff" },
-  safeArea: { flex: 1, backgroundColor: "#fff" },
-  container: { padding: 20, paddingBottom: 40 },
-  back: { color: "#7e22ce", fontWeight: "600", fontSize: 16, marginBottom: 20 },
-  title: { fontSize: 29, fontWeight: "700", color: "#21172a" },
-  help: { color: "#6b6475", lineHeight: 20, marginTop: 8, marginBottom: 26 },
-  label: {
-    color: "#342a3b",
-    fontWeight: "700",
+  root: { flex: 1 },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 18,
+    paddingBottom: 14,
+  },
+  backBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 99,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  title: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 24,
+    letterSpacing: -0.6,
+  },
+  subtitle: {
+    fontFamily: VisitmeFonts.medium,
+    fontSize: 13,
+    marginTop: 1,
+  },
+  content: {
+    paddingHorizontal: 18,
+    gap: 16,
+  },
+  sectionLabel: {
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 12.5,
     marginBottom: 8,
-    marginTop: 16,
+    paddingLeft: 4,
   },
-  communityLoading: {
-    alignItems: "center",
+  chipWrap: {
     flexDirection: "row",
+    flexWrap: "wrap",
     gap: 8,
-    paddingVertical: 12,
   },
-  communityLoadingText: { color: "#6b6475" },
-  communityEmpty: {
-    color: "#b42318",
-    lineHeight: 20,
-    marginBottom: 4,
-  },
-  communities: { gap: 8 },
-  community: {
-    alignItems: "center",
-    borderColor: "#ddd4e4",
-    borderRadius: 12,
-    borderWidth: 1,
+  chip: {
     flexDirection: "row",
-    justifyContent: "space-between",
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-  },
-  communitySelected: {
-    backgroundColor: "#f3e8ff",
-    borderColor: "#7e22ce",
-  },
-  communityText: { color: "#63596b", flex: 1, fontWeight: "600" },
-  communityTextSelected: { color: "#6b21a8", fontWeight: "800" },
-  selectedMark: { color: "#6b21a8", fontSize: 18, fontWeight: "800" },
-  selectedCommunityHint: { color: "#6b6475", fontSize: 12, marginTop: 8 },
-  categories: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  category: {
+    alignItems: "center",
+    gap: 6,
     borderWidth: 1,
-    borderColor: "#ddd4e4",
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 20,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
   },
-  categorySelected: { borderColor: "#7e22ce", backgroundColor: "#f3e8ff" },
-  categoryText: { color: "#63596b" },
-  categoryTextSelected: { color: "#6b21a8", fontWeight: "700" },
+  chipText: {
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 13,
+  },
+  card: {
+    borderRadius: 24,
+    borderWidth: 1,
+    padding: 18,
+    gap: 16,
+  },
+  field: { gap: 7 },
+  label: {
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 13.5,
+  },
   input: {
     borderWidth: 1,
-    borderColor: "#ddd4e4",
-    borderRadius: 12,
-    padding: 13,
-    color: "#21172a",
-    fontSize: 16,
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    fontFamily: VisitmeFonts.medium,
+    fontSize: 15,
   },
-  textarea: { height: 150 },
-  submit: {
+  textarea: {
+    height: 150,
+  },
+  error: {
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 13,
+    color: VisitmePalette.danger,
+  },
+  stickyFooter: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  submitBtn: {
+    backgroundColor: VisitmePalette.yellow,
+    minHeight: 52,
+    borderRadius: 999,
+    flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#7e22ce",
-    borderRadius: 12,
-    padding: 15,
-    marginTop: 26,
+    justifyContent: "center",
+    gap: 7,
   },
-  disabled: { opacity: 0.6 },
-  submitText: { color: "white", fontWeight: "700", fontSize: 16 },
-  error: { color: "#b42318", marginTop: 14 },
+  submitText: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 15,
+    color: VisitmePalette.yellowInk,
+  },
 });

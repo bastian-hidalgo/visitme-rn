@@ -1,69 +1,143 @@
 import {
-    BottomSheetBackdrop,
-    BottomSheetFooter,
-    BottomSheetModal,
-    BottomSheetScrollView,
-    BottomSheetTextInput,
-    type BottomSheetBackdropProps,
-    type BottomSheetFooterProps,
-} from '@gorhom/bottom-sheet'
-import { Image } from 'expo-image'
-import { Calendar, CheckCircle2, ChevronRight, Clock, Cloud, CloudRain, Download, Info, MapPin, ShieldAlert, Sun, Wallet, Wind, X, XCircle } from 'lucide-react-native'
-import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
-
-import getUrlImageFromStorage from '@/lib/getUrlImageFromStorage'
-import { fromServerDate, now } from '@/lib/time'
-import { type ReservationWithWeather } from '@/lib/useWeatherForReservations'
+  SmoothReveal,
+  TactilePressable,
+} from "@/components/resident/MotionPrimitives";
+import {
+  VisitmeFonts,
+  VisitmePalette,
+  VisitmePieces,
+} from "@/constants/theme";
+import { useVisitmeTheme } from "@/hooks/use-visitme-theme";
+import getUrlImageFromStorage from "@/lib/getUrlImageFromStorage";
+import { fromServerDate, now } from "@/lib/time";
+import { type ReservationWithWeather } from "@/lib/useWeatherForReservations";
+import {
+  BottomSheetBackdrop,
+  BottomSheetFooter,
+  BottomSheetModal,
+  BottomSheetScrollView,
+  BottomSheetTextInput,
+  type BottomSheetBackdropProps,
+  type BottomSheetFooterProps,
+} from "@gorhom/bottom-sheet";
+import * as Haptics from "expo-haptics";
+import { Image } from "expo-image";
+import { LinearGradient } from "expo-linear-gradient";
+import {
+  Calendar,
+  ChevronRight,
+  Clock,
+  Cloud,
+  CloudRain,
+  Download,
+  Info,
+  MapPin,
+  ShieldAlert,
+  Sun,
+  Wallet,
+  Wind,
+  X,
+} from "lucide-react-native";
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 export type ReservationDetailSheetProps = {
-  reservation: ReservationWithWeather | null
-  onClose: () => void
-  onCancelReservation: (id: string, reason: string) => Promise<void>
-  onDownloadCalendar: (reservation: ReservationWithWeather) => Promise<void>
-  isCancelling?: boolean
-  isDownloading?: boolean
-}
+  reservation: ReservationWithWeather | null;
+  onClose: () => void;
+  onCancelReservation: (id: string, reason: string) => Promise<void>;
+  onDownloadCalendar: (reservation: ReservationWithWeather) => Promise<void>;
+  isCancelling?: boolean;
+  isDownloading?: boolean;
+};
 
-export const ReservationDetailSheet = forwardRef<BottomSheetModal, ReservationDetailSheetProps>(
-  ({ reservation, onClose, onCancelReservation, onDownloadCalendar, isCancelling, isDownloading }, ref) => {
-    const snapPoints = useMemo(() => ['92%'], [])
-    const [showCancellationForm, setShowCancellationForm] = useState(false)
-    const [justification, setJustification] = useState('')
-    const [cancellationError, setCancellationError] = useState('')
-    const scrollRef = useRef<any>(null)
+export const ReservationDetailSheet = forwardRef<
+  BottomSheetModal,
+  ReservationDetailSheetProps
+>(
+  (
+    {
+      reservation,
+      onClose,
+      onCancelReservation,
+      onDownloadCalendar,
+      isCancelling,
+      isDownloading,
+    },
+    ref,
+  ) => {
+    const theme = useVisitmeTheme();
+    const insets = useSafeAreaInsets();
+    const snapPoints = useMemo(() => ["92%"], []);
+    const [showCancellationForm, setShowCancellationForm] = useState(false);
+    const [justification, setJustification] = useState("");
+    const [cancellationError, setCancellationError] = useState("");
+    const scrollRef = useRef<any>(null);
 
     useEffect(() => {
       if (showCancellationForm) {
         setTimeout(() => {
-          scrollRef.current?.scrollToEnd({ animated: true })
-        }, 300)
+          scrollRef.current?.scrollToEnd({ animated: true });
+        }, 300);
       }
-    }, [showCancellationForm])
+    }, [showCancellationForm]);
+
     const handleDismiss = useCallback(() => {
-      onClose()
+      onClose();
       setTimeout(() => {
-        setShowCancellationForm(false)
-        setJustification('')
-        setCancellationError('')
-      }, 200)
-    }, [onClose])
+        setShowCancellationForm(false);
+        setJustification("");
+        setCancellationError("");
+      }, 200);
+    }, [onClose]);
+
+    const handleClosePress = () => {
+      if (ref && typeof ref !== "function" && ref.current) {
+        ref.current.dismiss();
+      } else {
+        onClose();
+      }
+    };
 
     const handleConfirmCancel = useCallback(() => {
-       if (justification.trim().length < 5) {
-        setCancellationError('Ingresa una justificación de al menos 5 caracteres.')
-        return
+      if (justification.trim().length < 5) {
+        setCancellationError(
+          "Ingresa una justificación de al menos 5 caracteres.",
+        );
+        return;
       }
-      
+
+      if (!reservation?.id) return;
+      const reservationId = reservation.id;
+
       Alert.alert(
-        'Confirmar anulación',
-        '¿Estás seguro de que deseas anular esta reserva?',
+        "Confirmar anulación",
+        "¿Estás seguro de que deseas anular esta reserva?",
         [
-          { text: 'Mantener', style: 'cancel' },
-          { text: 'Sí, anular', style: 'destructive', onPress: () => onCancelReservation(reservation!.id, justification) }, 
-        ]
-      )
-    }, [justification, onCancelReservation, reservation])
+          { text: "Mantener", style: "cancel" },
+          {
+            text: "Sí, anular",
+            style: "destructive",
+            onPress: () => onCancelReservation(reservationId, justification),
+          },
+        ],
+      );
+    }, [justification, onCancelReservation, reservation]);
 
     const renderBackdrop = useCallback(
       (props: BottomSheetBackdropProps) => (
@@ -71,43 +145,94 @@ export const ReservationDetailSheet = forwardRef<BottomSheetModal, ReservationDe
           {...props}
           appearsOnIndex={0}
           disappearsOnIndex={-1}
-          opacity={0.4}
+          opacity={0.62}
+          style={{ backgroundColor: "rgba(7, 18, 38, 0.72)" }}
         />
       ),
-      []
-    )
+      [],
+    );
 
     const renderFooter = useCallback(
       (props: BottomSheetFooterProps) => (
-        <BottomSheetFooter {...props} bottomInset={Platform.OS === 'ios' ? 24 : 12}>
-          <View style={styles.stickyFooter}>
-            <TouchableOpacity 
-              style={[styles.formBtnPri, isCancelling && styles.formBtnDisabled, { marginTop: 0 }]} 
+        <BottomSheetFooter
+          {...props}
+          bottomInset={Platform.OS === "ios" ? Math.max(insets.bottom, 16) : 12}
+        >
+          <View
+            style={[
+              styles.stickyFooter,
+              { backgroundColor: theme.background, borderTopColor: theme.line },
+            ]}
+          >
+            <TactilePressable
+              style={[styles.confirmCancelBtn, isCancelling && { opacity: 0.5 }]}
               onPress={handleConfirmCancel}
               disabled={isCancelling}
             >
-              {isCancelling ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.formBtnPriText}>Confirmar Anulación</Text>}
-            </TouchableOpacity>
+              {isCancelling ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Text style={styles.confirmCancelText}>
+                  Confirmar anulación
+                </Text>
+              )}
+            </TactilePressable>
           </View>
         </BottomSheetFooter>
       ),
-      [isCancelling, handleConfirmCancel]
-    )
+      [
+        handleConfirmCancel,
+        insets.bottom,
+        isCancelling,
+        theme.background,
+        theme.line,
+      ],
+    );
 
-    if (!reservation) return null
+    if (!reservation) return null;
 
-    const dateObj = fromServerDate(reservation.date)
-    const isPast = dateObj.isBefore(now(), 'day')
-    const isCancelled = reservation.status === 'cancelado'
+    const dateObj = fromServerDate(reservation.date || now().format("YYYY-MM-DD"));
+    const isPast = dateObj.isBefore(now(), "day");
+    const isTodayReservation = dateObj.isToday();
+    const isCancelled = reservation.status === "cancelado";
+
+    const statusBadge = isCancelled
+      ? { label: "Cancelada", bg: VisitmePalette.danger, ink: "#FFFFFF" }
+      : isPast
+        ? { label: "Finalizada", bg: "rgba(13,34,69,0.72)", ink: "#FFFFFF" }
+        : { label: "Confirmada", bg: VisitmePalette.emerald, ink: "#FFFFFF" };
+
+    const timeRange =
+      (reservation as any).start_time && (reservation as any).end_time
+        ? `${String((reservation as any).start_time).slice(0, 5)} – ${String((reservation as any).end_time).slice(0, 5)}`
+        : reservation.block === "morning"
+          ? "08:00 – 14:00"
+          : reservation.block === "afternoon"
+            ? "15:00 – 21:00"
+            : "Todo el día";
 
     const weatherIcon = (() => {
       switch (reservation.weather) {
-        case 'rainy': return <CloudRain size={20} color="#6366f1" />
-        case 'cloudy': return <Cloud size={20} color="#6366f1" />
-        case 'windy': return <Wind size={20} color="#6366f1" />
-        default: return <Sun size={20} color="#f59e0b" />
+        case "rainy":
+          return <CloudRain size={18} color={theme.tint} />;
+        case "cloudy":
+          return <Cloud size={18} color={theme.tint} />;
+        case "windy":
+          return <Wind size={18} color={theme.tint} />;
+        default:
+          return <Sun size={18} color="#D97706" />;
       }
-    })()
+    })();
+
+    const remoteHeroUrl = reservation.common_space_image_url
+      ? getUrlImageFromStorage(
+          reservation.common_space_image_url,
+          "common-spaces",
+        )
+      : null;
+
+    const costApplied = Number((reservation as any).cost_applied || 0);
+    const isGraceUse = Boolean((reservation as any).is_grace_use);
 
     return (
       <BottomSheetModal
@@ -116,8 +241,19 @@ export const ReservationDetailSheet = forwardRef<BottomSheetModal, ReservationDe
         snapPoints={snapPoints}
         enablePanDownToClose
         backdropComponent={renderBackdrop}
-        backgroundStyle={styles.sheetBackground}
-        handleIndicatorStyle={styles.sheetHandle}
+        backgroundStyle={[
+          styles.sheetBackground,
+          { backgroundColor: theme.background },
+        ]}
+        handleIndicatorStyle={[
+          styles.sheetHandle,
+          {
+            backgroundColor:
+              theme.mode === "dark"
+                ? "rgba(255,255,255,0.22)"
+                : "rgba(13,34,69,0.18)",
+          },
+        ]}
         onDismiss={handleDismiss}
         keyboardBehavior="interactive"
         keyboardBlurBehavior="restore"
@@ -125,445 +261,589 @@ export const ReservationDetailSheet = forwardRef<BottomSheetModal, ReservationDe
       >
         <BottomSheetScrollView
           ref={scrollRef}
-          style={styles.sheetScroll}
-          contentContainerStyle={[
-            styles.sheetContentContainer,
-            showCancellationForm && { paddingBottom: Platform.OS === 'ios' ? 240 : 200 }
-          ]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          contentContainerStyle={[
+            styles.scrollContent,
+            {
+              paddingBottom: showCancellationForm
+                ? Platform.OS === "ios"
+                  ? 230
+                  : 190
+                : Math.max(insets.bottom + 28, 40),
+            },
+          ]}
         >
-          {/* Hero Section */}
-          <View style={styles.heroWrapper}>
-            <Image
-              source={{
-                uri:
-                  getUrlImageFromStorage(reservation.common_space_image_url || '', 'common-spaces') ||
-                  'https://images.unsplash.com/photo-1542314831-068cd1dbfeeb',
-              }}
-              style={styles.heroImage}
-              contentFit="cover"
-              transition={600}
-            />
-          </View>
+          {/* Tactile Photo Hero */}
+          <SmoothReveal distance={10}>
+            <View style={styles.photoCard}>
+              <Image
+                source={
+                  remoteHeroUrl
+                    ? { uri: remoteHeroUrl }
+                    : VisitmePieces.reservationsBook
+                }
+                style={StyleSheet.absoluteFill}
+                contentFit="cover"
+                transition={300}
+              />
+              <LinearGradient
+                colors={[
+                  "rgba(13, 34, 69, 0.22)",
+                  "rgba(13, 34, 69, 0.08)",
+                  "rgba(13, 34, 69, 0.90)",
+                ]}
+                locations={[0, 0.42, 1]}
+                style={StyleSheet.absoluteFill}
+              />
 
-          {/* Header */}
-          <View style={styles.header}>
-            <Text style={styles.title}>{reservation.common_space_name ?? 'Espacio Común'}</Text>
-            <View style={styles.locationRow}>
-              <MapPin size={14} color="#94A3B8" />
-              <Text style={styles.locationText}>Departamento {reservation.department_number ?? '-'}</Text>
-            </View>
-          </View>
+              <View style={styles.photoTopRow}>
+                <View
+                  style={[
+                    styles.statusPill,
+                    { backgroundColor: statusBadge.bg },
+                  ]}
+                >
+                  <Text
+                    style={[styles.statusPillText, { color: statusBadge.ink }]}
+                  >
+                    {statusBadge.label}
+                  </Text>
+                </View>
 
-          {/* Features Row - Consolidated */}
-          <View style={styles.featuresContainer}>
-            <View style={styles.featureItem}>
-              <View style={styles.featureIconBox}>
-                <Calendar size={18} color="#6366f1" />
+                <Pressable
+                  onPress={handleClosePress}
+                  accessibilityLabel="Cerrar detalle"
+                  hitSlop={10}
+                  style={styles.closeBtn}
+                >
+                  <X size={18} color="#FFFFFF" />
+                </Pressable>
               </View>
-              <Text style={styles.featureLabel}>{dateObj.format('DD MMM')}</Text>
-            </View>
 
-            <View style={styles.featureItem}>
-              <View style={styles.featureIconBox}>
-                <Clock size={18} color="#6366f1" />
+              <View style={styles.photoBottom}>
+                <Text style={styles.photoTitle}>
+                  {reservation.common_space_name ?? "Espacio común"}
+                </Text>
+                <View style={styles.locationRow}>
+                  <MapPin size={13} color="rgba(255,255,255,0.82)" />
+                  <Text style={styles.locationText}>
+                    Departamento {reservation.department_number ?? "-"}
+                  </Text>
+                </View>
               </View>
-              <Text style={styles.featureLabel}>
-                {reservation.block === 'morning' ? 'AM' : reservation.block === 'afternoon' ? 'PM' : 'Día'}
-              </Text>
             </View>
+          </SmoothReveal>
 
-            <View style={styles.featureItem}>
-              <View style={styles.featureIconBox}>
-                {weatherIcon}
-              </View>
-              <Text style={styles.featureLabel}>
-                {reservation.weather_description ? (reservation.weather_description.split(' ')[0]) : 'Clima'}
-              </Text>
-            </View>
-
-            <View style={styles.featureItem}>
-              <View style={[styles.featureIconBox, isCancelled ? styles.bgRed : isPast ? styles.bgGray : styles.bgGreen]}>
-                {isCancelled ? <XCircle size={18} color="#ef4444" /> : isPast ? <Clock size={18} color="#64748b" /> : <CheckCircle2 size={18} color="#22c55e" />}
-              </View>
-              <Text style={styles.featureLabel}>{isCancelled ? 'Cancel.' : isPast ? 'Pasada' : 'Confir.'}</Text>
-            </View>
-
-            {!isCancelled && (
-              <TouchableOpacity 
-                style={styles.featureItem} 
-                onPress={() => onDownloadCalendar(reservation)}
-                disabled={isDownloading}
+          {/* Date / Time / Weather Strip */}
+          <SmoothReveal delay={45} distance={10}>
+            <View style={styles.infoGrid}>
+              <View
+                style={[
+                  styles.infoTile,
+                  { backgroundColor: theme.card, borderColor: theme.line },
+                ]}
               >
-                <View style={[styles.featureIconBox, styles.bgAmber]}>
-                  {isDownloading ? <ActivityIndicator size="small" color="#f59e0b" /> : <Download size={18} color="#f59e0b" />}
-                </View>
-                <Text style={styles.featureLabel}>Guardar</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-
-          {/* Audit / Price Section */}
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Transparencia y Cobros</Text>
-            <View style={styles.auditCard}>
-              <View style={styles.auditMain}>
-                <View style={styles.auditPriceBox}>
-                  <Wallet size={18} color="#374151" />
-                  <Text style={styles.auditPriceLabel}>Monto Aplicado</Text>
-                </View>
-                <Text style={styles.auditAmount}>
-                  {(reservation as any).cost_applied > 0 
-                    ? `$${Math.round((reservation as any).cost_applied).toLocaleString('es-CL')}`
-                    : 'Gratis'}
+                <Calendar size={18} color={theme.tint} />
+                <Text style={[styles.infoTileVal, { color: theme.ink }]}>
+                  {dateObj.format("DD MMM")}
+                </Text>
+                <Text style={[styles.infoTileLbl, { color: theme.muted }]}>
+                  Fecha
                 </Text>
               </View>
-              {(reservation as any).is_grace_use && (
-                <View style={styles.auditDetails}>
-                  <View style={styles.auditDot} />
-                  <Text style={styles.auditDetailText}>Día de gracia utilizado</Text>
+
+              <View
+                style={[
+                  styles.infoTile,
+                  { backgroundColor: theme.card, borderColor: theme.line },
+                ]}
+              >
+                <Clock size={18} color={theme.tint} />
+                <Text
+                  numberOfLines={1}
+                  style={[styles.infoTileVal, { color: theme.ink }]}
+                >
+                  {timeRange}
+                </Text>
+                <Text style={[styles.infoTileLbl, { color: theme.muted }]}>
+                  Horario
+                </Text>
+              </View>
+
+              <View
+                style={[
+                  styles.infoTile,
+                  { backgroundColor: theme.card, borderColor: theme.line },
+                ]}
+              >
+                {weatherIcon}
+                <Text
+                  numberOfLines={1}
+                  style={[styles.infoTileVal, { color: theme.ink }]}
+                >
+                  {reservation.weather_description
+                    ? reservation.weather_description.split(" ")[0]
+                    : "Clima"}
+                </Text>
+                <Text style={[styles.infoTileLbl, { color: theme.muted }]}>
+                  Pronóstico
+                </Text>
+              </View>
+            </View>
+          </SmoothReveal>
+
+          {/* Add to Calendar CTA */}
+          {!isCancelled && (
+            <SmoothReveal delay={80} distance={10}>
+              <TactilePressable
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  void onDownloadCalendar(reservation);
+                }}
+                disabled={isDownloading}
+                style={styles.calendarBtn}
+              >
+                {isDownloading ? (
+                  <ActivityIndicator
+                    size="small"
+                    color={VisitmePalette.yellowInk}
+                  />
+                ) : (
+                  <Download
+                    size={16}
+                    color={VisitmePalette.yellowInk}
+                    strokeWidth={2.4}
+                  />
+                )}
+                <Text style={styles.calendarBtnText}>
+                  Guardar en mi calendario
+                </Text>
+              </TactilePressable>
+            </SmoothReveal>
+          )}
+
+          {/* Billing Transparency Card */}
+          <SmoothReveal delay={115} distance={12}>
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: theme.card, borderColor: theme.line },
+              ]}
+            >
+              <View style={styles.cardHeaderRow}>
+                <Wallet size={16} color={theme.tint} />
+                <Text style={[styles.cardTitle, { color: theme.ink }]}>
+                  Transparencia y cobros
+                </Text>
+              </View>
+
+              <View style={styles.priceRow}>
+                <Text style={[styles.priceLabel, { color: theme.muted }]}>
+                  Monto aplicado
+                </Text>
+                <Text style={[styles.priceValue, { color: theme.ink }]}>
+                  {costApplied > 0
+                    ? `$${Math.round(costApplied).toLocaleString("es-CL")}`
+                    : "Gratis"}
+                </Text>
+              </View>
+
+              {isGraceUse && (
+                <View
+                  style={[
+                    styles.gracePill,
+                    { backgroundColor: theme.badgeOkBg },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.graceDot,
+                      { backgroundColor: theme.badgeOkInk },
+                    ]}
+                  />
+                  <Text style={[styles.graceText, { color: theme.badgeOkInk }]}>
+                    Día de gracia utilizado
+                  </Text>
                 </View>
               )}
             </View>
-          </View>
+          </SmoothReveal>
 
-          {/* Cancellation Section */}
+          {/* Cancellation Management Card */}
           {!(isCancelled || isPast) && (
-            <View style={styles.section}>
-               <Text style={styles.sectionTitle}>Gestión</Text>
-               <View style={styles.managementBox}>
-                  {!showCancellationForm ? (
-                    <TouchableOpacity
-                      activeOpacity={0.7}
-                      onPress={() => setShowCancellationForm(true)}
-                      style={styles.cancelListItem}
-                    >
-                      <View style={styles.cancelIconCircle}>
-                        <X size={16} color="#EF4444" />
-                      </View>
-                      <Text style={styles.cancelListText}>Anular mi reserva</Text>
-                      <ChevronRight size={18} color="#94A3B8" />
-                    </TouchableOpacity>
-                  ) : (
-                    <View style={styles.cancellationForm}>
-                      <View style={styles.formHeader}>
-                        <Text style={styles.cancelIntroText}>Motivo de la anulación</Text>
-                        <TouchableOpacity onPress={() => setShowCancellationForm(false)}>
-                          <Text style={styles.descartarLink}>Cerrar</Text>
-                        </TouchableOpacity>
-                      </View>
-                      <BottomSheetTextInput
-                        placeholder="Ej: Ya no podré asistir..."
-                        placeholderTextColor="#94A3B8"
-                        multiline
-                        value={justification}
-                        onChangeText={setJustification}
-                        style={styles.compactInput}
-                        onFocus={() => {
-                          // Pequeño delay para dejar que el teclado suba y el footer se posicione
-                          setTimeout(() => {
-                            scrollRef.current?.scrollToEnd({ animated: true })
-                          }, 350)
-                        }}
-                      />
-                      {cancellationError ? <Text style={styles.tinyError}>{cancellationError}</Text> : null}
+            <SmoothReveal delay={150} distance={12}>
+              <View
+                style={[
+                  styles.card,
+                  { backgroundColor: theme.card, borderColor: theme.line },
+                ]}
+              >
+                <Text style={[styles.cardTitle, { color: theme.ink }]}>
+                  Gestión
+                </Text>
+
+                {!showCancellationForm ? (
+                  <Pressable
+                    disabled={isTodayReservation}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setShowCancellationForm(true);
+                    }}
+                    style={({ pressed }) => [
+                      styles.cancelRow,
+                      { backgroundColor: theme.cardSubtle },
+                      isTodayReservation && { opacity: 0.45 },
+                      pressed && !isTodayReservation && { opacity: 0.75 },
+                    ]}
+                  >
+                    <View style={styles.cancelIconCircle}>
+                      <X size={15} color={VisitmePalette.danger} />
                     </View>
-                  )}
-               </View>
+                    <Text style={[styles.cancelRowText, { color: theme.ink }]}>
+                      Anular mi reserva
+                    </Text>
+                    <ChevronRight size={17} color={theme.muted} />
+                  </Pressable>
+                ) : (
+                  <View style={styles.cancelForm}>
+                    <View style={styles.cancelFormHead}>
+                      <Text
+                        style={[styles.cancelFormTitle, { color: theme.ink }]}
+                      >
+                        Motivo de la anulación
+                      </Text>
+                      <Pressable
+                        onPress={() => setShowCancellationForm(false)}
+                        hitSlop={8}
+                      >
+                        <Text
+                          style={[styles.cancelFormClose, { color: theme.tint }]}
+                        >
+                          Cerrar
+                        </Text>
+                      </Pressable>
+                    </View>
 
-               {fromServerDate(reservation.date).isToday() && (
-                  <View style={styles.warningBox}>
-                    <Info size={14} color="#64748B" />
-                    <Text style={styles.warningText}>No se pueden anular reservas el mismo día.</Text>
+                    <BottomSheetTextInput
+                      placeholder="Ej: Ya no podré asistir..."
+                      placeholderTextColor={theme.muted}
+                      multiline
+                      value={justification}
+                      onChangeText={(text) => {
+                        setJustification(text);
+                        if (cancellationError) setCancellationError("");
+                      }}
+                      style={[
+                        styles.cancelInput,
+                        {
+                          backgroundColor: theme.cardSubtle,
+                          borderColor: theme.line,
+                          color: theme.ink,
+                        },
+                      ]}
+                      onFocus={() => {
+                        setTimeout(() => {
+                          scrollRef.current?.scrollToEnd({ animated: true });
+                        }, 320);
+                      }}
+                    />
+
+                    {Boolean(cancellationError) && (
+                      <Text style={styles.errorText}>{cancellationError}</Text>
+                    )}
                   </View>
-               )}
-            </View>
+                )}
+
+                {isTodayReservation && (
+                  <View
+                    style={[
+                      styles.warningRow,
+                      { backgroundColor: theme.cardSubtle },
+                    ]}
+                  >
+                    <Info size={14} color={theme.muted} />
+                    <Text style={[styles.warningText, { color: theme.muted }]}>
+                      No se pueden anular reservas el mismo día.
+                    </Text>
+                  </View>
+                )}
+              </View>
+            </SmoothReveal>
           )}
 
-          {isCancelled && reservation.cancellation_reason && (
-             <View style={styles.section}>
-                <Text style={styles.sectionTitle}>Motivo de la anulación</Text>
-                <View style={styles.reasonCard}>
-                  <ShieldAlert size={18} color="#EF4444" style={{ marginTop: 2 }} />
-                  <Text style={styles.reasonText}>{reservation.cancellation_reason}</Text>
+          {/* Cancellation Reason (if already cancelled) */}
+          {isCancelled && Boolean(reservation.cancellation_reason) && (
+            <SmoothReveal delay={140} distance={10}>
+              <View
+                style={[
+                  styles.reasonCard,
+                  { backgroundColor: "rgba(220, 38, 38, 0.08)" },
+                ]}
+              >
+                <ShieldAlert size={18} color={VisitmePalette.danger} />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={styles.reasonTitle}>Motivo de la anulación</Text>
+                  <Text style={[styles.reasonBody, { color: theme.ink }]}>
+                    {reservation.cancellation_reason}
+                  </Text>
                 </View>
-             </View>
+              </View>
+            </SmoothReveal>
           )}
-
-          {/* Bottom Space */}
-          <View style={{ height: 40 }} />
         </BottomSheetScrollView>
       </BottomSheetModal>
-    )
-  }
-)
+    );
+  },
+);
 
-ReservationDetailSheet.displayName = 'ReservationDetailSheet'
+ReservationDetailSheet.displayName = "ReservationDetailSheet";
 
 const styles = StyleSheet.create({
   sheetBackground: {
-    backgroundColor: '#fff',
-    borderTopLeftRadius: 36,
-    borderTopRightRadius: 36,
+    borderTopLeftRadius: 32,
+    borderTopRightRadius: 32,
   },
   sheetHandle: {
-    backgroundColor: '#E2E8F0',
-    width: 36,
+    width: 40,
+    height: 4,
   },
-  sheetScroll: {
-    flex: 1,
+  scrollContent: {
+    paddingHorizontal: 18,
+    paddingTop: 8,
+    gap: 14,
   },
-  sheetContentContainer: {
-    paddingBottom: Platform.OS === 'ios' ? 40 : 20,
-  },
-  heroWrapper: {
+  photoCard: {
+    height: 236,
+    borderRadius: 26,
+    overflow: "hidden",
+    justifyContent: "space-between",
     padding: 16,
-    position: 'relative',
+    backgroundColor: VisitmePalette.navy,
   },
-  heroImage: {
-    width: '100%',
-    height: 200,
-    borderRadius: 24,
+  photoTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
   },
-  closeButton: {
-    position: 'absolute',
-    top: 28,
-    left: 28,
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255, 255, 255, 0.95)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
+  statusPill: {
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
   },
-  header: {
-    paddingHorizontal: 24,
-    marginTop: 0,
+  statusPillText: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 12,
   },
-  title: {
-    fontSize: 24,
-    fontWeight: '800',
-    color: '#0F172A',
-    lineHeight: 30,
+  closeBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 99,
+    backgroundColor: "rgba(13, 34, 69, 0.55)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  photoBottom: {
+    gap: 4,
+  },
+  photoTitle: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 23,
+    letterSpacing: -0.5,
+    color: "#FFFFFF",
   },
   locationRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 6,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
   },
   locationText: {
-    fontSize: 14,
-    color: '#94A3B8',
-    fontWeight: '600',
+    fontFamily: VisitmeFonts.semibold,
+    fontSize: 13,
+    color: "rgba(255,255,255,0.86)",
   },
-  featuresContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    marginTop: 20,
-    marginBottom: 4,
+  infoGrid: {
+    flexDirection: "row",
+    gap: 10,
   },
-  featureItem: {
-    alignItems: 'center',
-    gap: 6,
+  infoTile: {
     flex: 1,
-  },
-  featureIconBox: {
-    width: 52,
-    height: 52,
     borderRadius: 20,
-    backgroundColor: '#F1F5F9', // Light gray standard
-    alignItems: 'center',
-    justifyContent: 'center',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    paddingVertical: 14,
+    paddingHorizontal: 10,
+    alignItems: "center",
+    gap: 5,
   },
-  bgGreen: { backgroundColor: '#F0FDF4', borderColor: '#DCFCE7' },
-  bgRed: { backgroundColor: '#FEF2F2', borderColor: '#FEE2E2' },
-  bgGray: { backgroundColor: '#F8FAFC', borderColor: '#F1F5F9' },
-  bgAmber: { backgroundColor: '#FFFBEB', borderColor: '#FEF3C7' },
-  featureLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#334155',
+  infoTileVal: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 13,
+    textAlign: "center",
   },
-  section: {
-    paddingHorizontal: 24,
-    marginTop: 20,
+  infoTileLbl: {
+    fontFamily: VisitmeFonts.medium,
+    fontSize: 11,
   },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#64748B',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    marginBottom: 12,
-  },
-  auditCard: {
-    backgroundColor: '#F8FAFC',
-    borderRadius: 20,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: '#F1F5F9',
-  },
-  auditMain: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  auditPriceBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  calendarBtn: {
+    backgroundColor: VisitmePalette.yellow,
+    borderRadius: 999,
+    minHeight: 48,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     gap: 8,
   },
-  auditPriceLabel: {
+  calendarBtnText: {
+    fontFamily: VisitmeFonts.extrabold,
     fontSize: 14,
-    fontWeight: '600',
-    color: '#475569',
+    color: VisitmePalette.yellowInk,
   },
-  auditAmount: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#0F172A',
+  card: {
+    borderRadius: 24,
+    borderWidth: 1,
+    padding: 18,
+    gap: 12,
   },
-  auditDetails: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  cardHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
     gap: 8,
-    marginTop: 12,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
   },
-  auditDot: {
+  cardTitle: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 15,
+  },
+  priceRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  priceLabel: {
+    fontFamily: VisitmeFonts.medium,
+    fontSize: 13.5,
+  },
+  priceValue: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 19,
+    letterSpacing: -0.4,
+  },
+  gracePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    alignSelf: "flex-start",
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+  },
+  graceDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#6366f1',
   },
-  auditDetailText: {
-    fontSize: 13,
-    color: '#64748B',
-    fontWeight: '500',
+  graceText: {
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 12,
   },
-  managementBox: {
-    backgroundColor: '#fff',
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: '#F1F5F9',
-    overflow: 'hidden',
-  },
-  cancelListItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 16,
-    gap: 12,
+  cancelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    minHeight: 50,
   },
   cancelIconCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#FEF2F2',
-    alignItems: 'center',
-    justifyContent: 'center',
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: "rgba(220, 38, 38, 0.12)",
+    alignItems: "center",
+    justifyContent: "center",
   },
-  cancelListText: {
+  cancelRowText: {
     flex: 1,
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#EF4444',
-  },
-  cancellationForm: {
-    padding: 20,
-    backgroundColor: '#fff',
-  },
-  formHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  cancelIntroText: {
+    fontFamily: VisitmeFonts.bold,
     fontSize: 14,
-    color: '#1E293B',
-    fontWeight: '700',
   },
-  descartarLink: {
+  cancelForm: {
+    gap: 10,
+  },
+  cancelFormHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  cancelFormTitle: {
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 13.5,
+  },
+  cancelFormClose: {
+    fontFamily: VisitmeFonts.bold,
     fontSize: 13,
-    color: '#64748B',
-    fontWeight: '600',
   },
-  compactInput: {
-    backgroundColor: '#F8FAFC',
+  cancelInput: {
     borderRadius: 16,
-    padding: 16,
-    fontSize: 15,
-    color: '#111827',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    minHeight: 100,
-    textAlignVertical: 'top',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    minHeight: 88,
+    fontFamily: VisitmeFonts.medium,
+    fontSize: 14.5,
+    textAlignVertical: "top",
   },
-  tinyError: {
-    color: '#EF4444',
+  errorText: {
+    fontFamily: VisitmeFonts.bold,
     fontSize: 12,
-    marginTop: 8,
-    fontWeight: '600',
+    color: VisitmePalette.danger,
   },
-  formBtnPri: {
-    marginTop: 16,
-    paddingVertical: 14,
-    alignItems: 'center',
-    borderRadius: 16,
-    backgroundColor: '#EF4444',
-  },
-  formBtnDisabled: {
-    opacity: 0.6,
-  },
-  formBtnPriText: {
-    color: '#fff',
-    fontWeight: '700',
-    fontSize: 15,
-  },
-  warningBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 8,
-    paddingHorizontal: 4,
+  warningRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
   },
   warningText: {
-    color: '#94A3B8',
+    fontFamily: VisitmeFonts.medium,
     fontSize: 12,
-    fontWeight: '500',
+    flex: 1,
   },
   reasonCard: {
-    flexDirection: 'row',
-    gap: 12,
-    backgroundColor: '#FEF2F2',
-    padding: 16,
     borderRadius: 20,
-    borderWidth: 1,
-    borderColor: '#FEE2E2',
+    padding: 16,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
   },
-  reasonText: {
-    flex: 1,
-    fontSize: 14,
-    color: '#991B1B',
-    lineHeight: 20,
-    fontWeight: '500',
-    fontStyle: 'italic',
+  reasonTitle: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 13,
+    color: VisitmePalette.danger,
+  },
+  reasonBody: {
+    fontFamily: VisitmeFonts.medium,
+    fontSize: 13.5,
+    lineHeight: 19,
   },
   stickyFooter: {
-    paddingHorizontal: 24,
-    paddingBottom: Platform.OS === 'ios' ? 20 : 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.95)',
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    paddingBottom: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
-})
+  confirmCancelBtn: {
+    backgroundColor: VisitmePalette.danger,
+    minHeight: 50,
+    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  confirmCancelText: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 14.5,
+    color: "#FFFFFF",
+  },
+});

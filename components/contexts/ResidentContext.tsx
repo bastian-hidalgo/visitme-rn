@@ -50,6 +50,9 @@ export const ResidentProvider = ({
   const [residentDepartments, setResidentDepartments] = useState<
     { department_id: string; label: string }[]
   >([]);
+  const [selectedDepartmentId, setSelectedDepartmentId] = useState<
+    string | "all"
+  >("all");
   const [pendingParcelId, setPendingParcelId] = useState<string | null>(null);
   const [pendingAlertId, setPendingAlertId] = useState<string | null>(null);
   const [pendingReservationId, setPendingReservationId] = useState<
@@ -132,6 +135,7 @@ export const ResidentProvider = ({
       setPackages([]);
       setSurveys([]);
       setResidentDepartments([]);
+      setSelectedDepartmentId("all");
       setSelectedSurvey(null);
       setSelectedParcelState(null);
       setAlertDetailState(null);
@@ -167,6 +171,7 @@ export const ResidentProvider = ({
     if (!id || !communityId) {
       setSurveys([]);
       setResidentDepartments([]);
+      setSelectedDepartmentId("all");
       return;
     }
 
@@ -183,6 +188,7 @@ export const ResidentProvider = ({
         console.error("Error validando comunidades del usuario:", vcError);
         setSurveys([]);
         setResidentDepartments([]);
+      setSelectedDepartmentId("all");
         return;
       }
 
@@ -194,6 +200,7 @@ export const ResidentProvider = ({
         console.warn("communityId inválido para este usuario:", communityId);
         setSurveys([]);
         setResidentDepartments([]);
+      setSelectedDepartmentId("all");
         return;
       }
 
@@ -211,12 +218,14 @@ export const ResidentProvider = ({
         );
         setSurveys([]);
         setResidentDepartments([]);
+      setSelectedDepartmentId("all");
         return;
       }
 
       if (!deptRows || deptRows.length === 0) {
         setSurveys([]);
         setResidentDepartments([]);
+      setSelectedDepartmentId("all");
         return;
       }
 
@@ -228,6 +237,18 @@ export const ResidentProvider = ({
       }));
 
       setResidentDepartments(normalizedDepartments);
+      setSelectedDepartmentId((prev) => {
+        if (normalizedDepartments.length === 1) {
+          return normalizedDepartments[0].department_id;
+        }
+        if (
+          prev !== "all" &&
+          normalizedDepartments.some((d) => d.department_id === prev)
+        ) {
+          return prev;
+        }
+        return "all";
+      });
 
       const departmentIds = deptRows.map((row) => row.department_id);
 
@@ -258,6 +279,7 @@ export const ResidentProvider = ({
       console.error("Error al cargar encuestas:", error);
       setSurveys([]);
       setResidentDepartments([]);
+      setSelectedDepartmentId("all");
     } finally {
       setLoadingSurveys(false);
     }
@@ -367,74 +389,133 @@ export const ResidentProvider = ({
   );
 
   // 🔹 Visitas
-  const fetchVisits = useCallback(async () => {
-    if (!id || !communityId) return;
-    setLoadingVisits(true);
-    try {
-      const twoWeeksAgo = now().subtract(14, "day");
-      const { data: userDepartments } = await supabase
-        .from("user_departments")
-        .select("department_id")
-        .eq("user_id", id)
-        .eq("community_id", communityId);
+  const fetchVisits = useCallback(
+    async (showAll: boolean = false) => {
+      if (!id || !communityId) return;
+      setLoadingVisits(true);
+      try {
+        const twoWeeksAgo = now().subtract(14, "day");
+        const { data: userDepartments } = await supabase
+          .from("user_departments")
+          .select("department_id")
+          .eq("user_id", id)
+          .eq("community_id", communityId);
 
-      const departmentIds = userDepartments?.map((d) => d.department_id) || [];
+        const departmentIds =
+          userDepartments?.map((d) => d.department_id) || [];
 
-      const { data } = await supabase
-        .from("visits")
-        .select("*")
-        .eq("community_id", communityId)
-        .in("department_id", departmentIds)
-        .gte("scheduled_at", toServerUTC(twoWeeksAgo))
-        .order("scheduled_at", { ascending: false });
+        if (departmentIds.length === 0) {
+          setVisits([]);
+          return;
+        }
 
-      const formatted = (data || []).map((v) => ({
-        ...v,
-        scheduled_at: formatDate(v.scheduled_at),
-      }));
-      setVisits(formatted);
-    } catch (e) {
-      console.error("Error al cargar visitas:", e);
-    } finally {
-      setLoadingVisits(false);
-    }
-  }, [communityId, id]);
+        let query = supabase
+          .from("visits")
+          .select("*")
+          .eq("community_id", communityId)
+          .in("department_id", departmentIds);
+
+        if (!showAll) {
+          query = query.gte("scheduled_at", toServerUTC(twoWeeksAgo));
+        }
+
+        const { data } = await query
+          .order("scheduled_at", { ascending: false })
+          .limit(showAll ? 60 : 30);
+
+        const formatted = (data || []).map((v) => ({
+          ...v,
+          scheduled_at: formatDate(v.scheduled_at),
+        }));
+        setVisits(formatted);
+      } catch (e) {
+        console.error("Error al cargar visitas:", e);
+      } finally {
+        setLoadingVisits(false);
+      }
+    },
+    [communityId, id],
+  );
+
+  // 🔹 Revocar invitación
+  const revokeVisit = useCallback(
+    async (visitId: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const { error } = await supabase
+          .from("visits")
+          .update({ status: "cancelled" })
+          .eq("id", visitId);
+
+        if (error) {
+          return { ok: false, error: error.message };
+        }
+
+        setVisits((prev) =>
+          prev.map((v) =>
+            String(v.id) === String(visitId) ? { ...v, status: "cancelled" } : v,
+          ),
+        );
+        return { ok: true };
+      } catch (e: any) {
+        return {
+          ok: false,
+          error: e?.message || "No se pudo revocar la invitación.",
+        };
+      }
+    },
+    [],
+  );
 
   // 🔹 Paquetes
-  const fetchPackages = useCallback(async () => {
-    if (!id || !communityId) return;
-    setLoadingPackages(true);
-    try {
-      const twoWeeksAgo = now().subtract(14, "day");
-      const { data: userDepartments } = await supabase
-        .from("user_departments")
-        .select("department_id")
-        .eq("user_id", id)
-        .eq("community_id", communityId);
+  const fetchPackages = useCallback(
+    async (showAll: boolean = false) => {
+      if (!id || !communityId) return;
+      setLoadingPackages(true);
+      try {
+        const twoWeeksAgo = now().subtract(14, "day");
+        const { data: userDepartments } = await supabase
+          .from("user_departments")
+          .select("department_id")
+          .eq("user_id", id)
+          .eq("community_id", communityId);
 
-      const departmentIds = userDepartments?.map((d) => d.department_id) || [];
+        const departmentIds =
+          userDepartments?.map((d) => d.department_id) || [];
 
-      const { data } = await supabase
-        .from("parcels")
-        .select("*, department:department_id(number)")
-        .eq("community_id", communityId)
-        .in("department_id", departmentIds)
-        .neq("status", "cancelled")
-        .gte("created_at", toServerUTC(twoWeeksAgo))
-        .order("created_at", { ascending: false });
+        if (departmentIds.length === 0) {
+          setPackages([]);
+          return;
+        }
 
-      setPackages(
-        ((data as Parcel[]) || []).map((parcel) => ({
-          ...parcel,
-          department: parcel.department ?? (parcel as any).department,
-        })),
-      );
-    } catch (e) {
-      console.error("Error al cargar paquetes:", e);
-    } finally {
-      setLoadingPackages(false);
-    }
-  }, [communityId, id]);
+        let query = supabase
+          .from("parcels")
+          .select("*, department:department_id(number)")
+          .eq("community_id", communityId)
+          .in("department_id", departmentIds)
+          .neq("status", "cancelled");
+
+        if (!showAll) {
+          query = query.gte("created_at", toServerUTC(twoWeeksAgo));
+        }
+
+        const { data } = await query
+          .order("created_at", { ascending: false })
+          .limit(showAll ? 80 : 30);
+
+        setPackages(
+          ((data as Parcel[]) || []).map((parcel) => ({
+            ...parcel,
+            department: parcel.department ?? (parcel as any).department,
+          })),
+        );
+      } catch (e) {
+        console.error("Error al cargar paquetes:", e);
+      } finally {
+        setLoadingPackages(false);
+      }
+    },
+    [communityId, id],
+  );
 
   const hasRefreshedForPending = useRef(false);
   const hasRefreshedForAlert = useRef(false);
@@ -609,6 +690,8 @@ export const ResidentProvider = ({
       selectedReservation,
       alertDetail,
       residentDepartments,
+      selectedDepartmentId,
+      setSelectedDepartmentId,
 
       // 🔹 Estado de paneles
       isSurveyPanelOpen,
@@ -631,6 +714,7 @@ export const ResidentProvider = ({
       fetchReservations,
       fetchVisits,
       fetchPackages,
+      revokeVisit,
       refreshSurveys,
       refreshAll,
       resetCommunityData,
@@ -669,6 +753,7 @@ export const ResidentProvider = ({
       selectedReservation,
       alertDetail,
       residentDepartments,
+      selectedDepartmentId,
       isSurveyPanelOpen,
       isFeedbackPanelOpen,
       isInvitationPanelOpen,
@@ -685,6 +770,7 @@ export const ResidentProvider = ({
       fetchReservations,
       fetchVisits,
       fetchPackages,
+      revokeVisit,
       refreshSurveys,
       refreshAll,
       resetCommunityData,

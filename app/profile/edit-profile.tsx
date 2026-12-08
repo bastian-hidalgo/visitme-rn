@@ -1,48 +1,48 @@
+import {
+  SmoothReveal,
+  TactilePressable,
+  VisitmeSkeleton,
+} from "@/components/resident/MotionPrimitives";
+import { VisitmeFonts, VisitmePalette } from "@/constants/theme";
+import { useVisitmeTheme } from "@/hooks/use-visitme-theme";
 import { useEditProfile } from "@/hooks/useEditProfile";
 import { dayjs, formatDate } from "@/lib/time";
 import DateTimePicker, {
   type DateTimePickerEvent,
 } from "@react-native-community/datetimepicker";
+import * as Haptics from "expo-haptics";
+import { Image } from "expo-image";
 import { Stack, useRouter } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 import {
   Bell,
   Calendar,
   Camera,
+  ChevronLeft,
   ChevronRight,
   Mail,
   Phone,
   User as UserIcon,
 } from "lucide-react-native";
-import React, { useCallback, useMemo, useRef } from "react";
+import React, { useMemo } from "react";
 import {
   ActivityIndicator,
-  Image,
-  ImageBackground,
-  type LayoutChangeEvent,
+  KeyboardAvoidingView,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Switch,
   Text,
   TextInput,
   View,
 } from "react-native";
-import { KeyboardAwareScrollView } from "react-native-keyboard-aware-scroll-view";
-import {
-  SafeAreaView,
-  useSafeAreaInsets,
-} from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-const EditProfileScreen = () => {
+export default function EditProfileScreen() {
   const router = useRouter();
+  const theme = useVisitmeTheme();
   const insets = useSafeAreaInsets();
-  const scrollViewRef = useRef<KeyboardAwareScrollView>(null);
-  const fieldLayouts = useRef<
-    Record<"name" | "phone", { y: number; height: number }>
-  >({
-    name: { y: 0, height: 0 },
-    phone: { y: 0, height: 0 },
-  });
   const {
     initializing,
     saving,
@@ -81,360 +81,459 @@ const EditProfileScreen = () => {
     }
   };
 
-  const handleFieldLayout = useCallback(
-    (field: "name" | "phone") => (event: LayoutChangeEvent) => {
-      fieldLayouts.current[field] = {
-        y: event.nativeEvent.layout.y,
-        height: event.nativeEvent.layout.height,
-      };
-    },
-    [],
-  );
-
   const onSave = async () => {
     const success = await handleSave();
-    if (success) router.back();
+    if (success) {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      router.back();
+    }
   };
 
-  if (initializing) {
-    return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#6d28d9" />
-      </View>
-    );
-  }
-
   return (
-    <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
-      <View style={styles.container}>
-        <Stack.Screen
-          options={{
-            title: "Mi cuenta",
-            headerTintColor: "#fff",
-            headerTransparent: true,
-            headerTitleStyle: { fontWeight: "600" },
-            headerShadowVisible: false,
-          }}
-        />
+    <KeyboardAvoidingView
+      style={[styles.root, { backgroundColor: theme.background }]}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+    >
+      <Stack.Screen options={{ headerShown: false }} />
+      <StatusBar style="light" translucent />
 
-        <ImageBackground
-          source={require("@/assets/images/background.png")}
-          resizeMode="cover"
-          style={[styles.header, { paddingTop: insets.top + 20 }]}
-        >
-          <View style={styles.avatarSection}>
-            <View style={styles.avatarWrapper}>
-              <Image
-                source={
-                  avatarPreview
-                    ? { uri: avatarPreview }
-                    : require("@/assets/img/avatar.webp")
-                }
-                style={styles.avatar}
-              />
-              <Pressable style={styles.avatarButton} onPress={pickAvatar}>
-                <Camera size={18} color="#1f2937" />
-              </Pressable>
-            </View>
-            <Text style={styles.headerSubtitle}>
-              Actualiza tu información personal
-            </Text>
-          </View>
-        </ImageBackground>
+      {/* Deep Navy Avatar Hero */}
+      <View style={[styles.hero, { paddingTop: insets.top + 12 }]}>
+        <View style={styles.heroTop}>
+          <Pressable
+            onPress={() => router.back()}
+            accessibilityLabel="Volver"
+            hitSlop={10}
+            style={styles.heroBack}
+          >
+            <ChevronLeft size={20} color="#FFFFFF" />
+          </Pressable>
+          <Text style={styles.heroNavTitle}>Editar perfil</Text>
+          <View style={{ width: 38 }} />
+        </View>
 
-        <KeyboardAwareScrollView
-          ref={scrollViewRef}
-          enableOnAndroid
-          extraScrollHeight={80}
-          keyboardOpeningTime={0}
-          contentContainerStyle={[
-            styles.scrollContent,
-            { paddingBottom: insets.bottom + 140 },
-          ]}
-          showsVerticalScrollIndicator={false}
-        >
-          <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Información personal</Text>
-
-            <View onLayout={handleFieldLayout("name")} style={styles.fieldRow}>
-              <View style={styles.fieldIcon}>
-                <UserIcon size={18} color="#5b21b6" />
-              </View>
-              <View style={styles.fieldContent}>
-                <Text style={styles.fieldLabel}>Tu nombre</Text>
-                <TextInput
-                  value={name}
-                  onChangeText={setName}
-                  placeholder="Ingresa tu nombre"
-                  placeholderTextColor="#9ca3af"
-                  style={styles.textInput}
-                />
-              </View>
-            </View>
-
-            <View onLayout={handleFieldLayout("phone")} style={styles.fieldRow}>
-              <View style={styles.fieldIcon}>
-                <Phone size={18} color="#5b21b6" />
-              </View>
-              <View style={styles.fieldContent}>
-                <Text style={styles.fieldLabel}>Teléfono</Text>
-                <TextInput
-                  value={phone}
-                  onChangeText={setPhone}
-                  placeholder="+56 9 1234 5678"
-                  placeholderTextColor="#9ca3af"
-                  keyboardType="phone-pad"
-                  style={styles.textInput}
-                />
-              </View>
-            </View>
-
-            <Pressable style={styles.fieldRow} onPress={openDatePicker}>
-              <View style={styles.fieldIcon}>
-                <Calendar size={18} color="#5b21b6" />
-              </View>
-              <View style={styles.fieldContent}>
-                <Text style={styles.fieldLabel}>Cumpleaños</Text>
-                <Text style={styles.fieldValue}>
-                  {birthday
-                    ? formatDate(birthday)
-                    : "Añadir fecha de cumpleaños"}
-                </Text>
-              </View>
-              <ChevronRight size={18} color="#9ca3af" />
-            </Pressable>
-
-            {birthday && (
-              <Pressable style={styles.clearButton} onPress={clearBirthday}>
-                <Text style={styles.clearButtonText}>Limpiar cumpleaños</Text>
-              </Pressable>
-            )}
-
-            <View style={styles.fieldRow}>
-              <View style={styles.fieldIcon}>
-                <Mail size={18} color="#5b21b6" />
-              </View>
-              <View style={styles.fieldContent}>
-                <Text style={styles.fieldLabel}>Correo electrónico</Text>
-                <Text style={styles.fieldValue}>{email}</Text>
-              </View>
-            </View>
-          </View>
-
-          <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Preferencias</Text>
-
-            <View style={[styles.fieldRow, styles.switchRow]}>
-              <View style={styles.fieldIcon}>
-                <Bell size={18} color="#5b21b6" />
-              </View>
-              <View style={styles.fieldContent}>
-                <Text style={styles.fieldLabel}>Recibir notificaciones</Text>
-                <Text style={styles.fieldDescription}>
-                  Mantente informado sobre eventos y visitas.
-                </Text>
-              </View>
-              <Switch
-                value={acceptsNotifications}
-                onValueChange={toggleNotifications}
-                trackColor={{ true: "#7c3aed", false: "#d1d5db" }}
-                thumbColor={acceptsNotifications ? "#ede9fe" : "#f9fafb"}
-              />
-            </View>
-          </View>
-
-          <View style={styles.footer}>
-            <Pressable
-              style={styles.saveButton}
-              onPress={onSave}
-              disabled={saving}
-            >
-              {saving ? (
-                <ActivityIndicator color="#fff" />
-              ) : (
-                <Text style={styles.saveButtonText}>Guardar cambios</Text>
-              )}
-            </Pressable>
-          </View>
-        </KeyboardAwareScrollView>
-
-        {showDatePicker && (
-          <View style={styles.datePickerOverlay}>
-            <Pressable
-              style={styles.datePickerBackdrop}
-              onPress={closeDatePicker}
+        <View style={styles.avatarSection}>
+          <View style={styles.avatarWrap}>
+            <Image
+              source={
+                avatarPreview
+                  ? { uri: avatarPreview }
+                  : require("@/assets/img/avatar.webp")
+              }
+              style={styles.avatar}
+              contentFit="cover"
             />
-            <View style={styles.datePickerContainer}>
-              <DateTimePicker
-                value={datePickerValue}
-                maximumDate={dayjs().toDate()}
-                mode="date"
-                display={Platform.OS === "ios" ? "inline" : "default"}
-                locale="es-ES"
-                onChange={handleSelectBirthday}
-              />
-            </View>
+            <TactilePressable onPress={pickAvatar} style={styles.cameraBtn}>
+              <Camera size={16} color={VisitmePalette.yellowInk} />
+            </TactilePressable>
           </View>
-        )}
+          <Text style={styles.heroSub}>Actualiza tu información personal</Text>
+        </View>
       </View>
-    </SafeAreaView>
-  );
-};
 
-export default React.memo(EditProfileScreen);
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: Math.max(insets.bottom + 110, 130) },
+        ]}
+      >
+        {initializing ? (
+          <View style={{ gap: 14 }}>
+            <VisitmeSkeleton height={240} borderRadius={24} />
+            <VisitmeSkeleton height={86} borderRadius={24} />
+          </View>
+        ) : (
+          <>
+            <SmoothReveal delay={35} distance={12}>
+              <View
+                style={[
+                  styles.card,
+                  { backgroundColor: theme.card, borderColor: theme.line },
+                ]}
+              >
+                <Text style={[styles.cardTitle, { color: theme.ink }]}>
+                  Información personal
+                </Text>
+
+                {/* Name */}
+                <View
+                  style={[
+                    styles.fieldRow,
+                    {
+                      borderBottomWidth: StyleSheet.hairlineWidth,
+                      borderBottomColor: theme.line,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.fieldIcon,
+                      { backgroundColor: theme.cardSubtle },
+                    ]}
+                  >
+                    <UserIcon size={17} color={theme.tint} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.fieldLabel, { color: theme.muted }]}>
+                      Tu nombre
+                    </Text>
+                    <TextInput
+                      value={name}
+                      onChangeText={setName}
+                      placeholder="Ingresa tu nombre"
+                      placeholderTextColor={theme.muted}
+                      style={[styles.input, { color: theme.ink }]}
+                    />
+                  </View>
+                </View>
+
+                {/* Phone */}
+                <View
+                  style={[
+                    styles.fieldRow,
+                    {
+                      borderBottomWidth: StyleSheet.hairlineWidth,
+                      borderBottomColor: theme.line,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.fieldIcon,
+                      { backgroundColor: theme.cardSubtle },
+                    ]}
+                  >
+                    <Phone size={17} color={theme.tint} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.fieldLabel, { color: theme.muted }]}>
+                      Teléfono
+                    </Text>
+                    <TextInput
+                      value={phone}
+                      onChangeText={setPhone}
+                      placeholder="+56 9 1234 5678"
+                      placeholderTextColor={theme.muted}
+                      keyboardType="phone-pad"
+                      style={[styles.input, { color: theme.ink }]}
+                    />
+                  </View>
+                </View>
+
+                {/* Birthday */}
+                <Pressable
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    openDatePicker();
+                  }}
+                  style={[
+                    styles.fieldRow,
+                    {
+                      borderBottomWidth: StyleSheet.hairlineWidth,
+                      borderBottomColor: theme.line,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.fieldIcon,
+                      { backgroundColor: theme.cardSubtle },
+                    ]}
+                  >
+                    <Calendar size={17} color={theme.tint} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.fieldLabel, { color: theme.muted }]}>
+                      Cumpleaños
+                    </Text>
+                    <Text style={[styles.fieldValue, { color: theme.ink }]}>
+                      {birthday
+                        ? formatDate(birthday)
+                        : "Añadir fecha de cumpleaños"}
+                    </Text>
+                  </View>
+                  <ChevronRight size={17} color={theme.muted} />
+                </Pressable>
+
+                {showDatePicker && (
+                  <View style={styles.pickerWrap}>
+                    <DateTimePicker
+                      value={datePickerValue}
+                      mode="date"
+                      display={Platform.OS === "ios" ? "spinner" : "default"}
+                      maximumDate={new Date()}
+                      onChange={handleSelectBirthday}
+                    />
+                    {Platform.OS === "ios" && (
+                      <View style={styles.pickerActions}>
+                        {birthday && (
+                          <Pressable onPress={clearBirthday}>
+                            <Text style={styles.clearText}>Limpiar</Text>
+                          </Pressable>
+                        )}
+                        <Pressable onPress={closeDatePicker}>
+                          <Text
+                            style={[styles.doneText, { color: theme.tint }]}
+                          >
+                            Listo
+                          </Text>
+                        </Pressable>
+                      </View>
+                    )}
+                  </View>
+                )}
+
+                {/* Email */}
+                <View style={styles.fieldRow}>
+                  <View
+                    style={[
+                      styles.fieldIcon,
+                      { backgroundColor: theme.cardSubtle },
+                    ]}
+                  >
+                    <Mail size={17} color={theme.tint} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.fieldLabel, { color: theme.muted }]}>
+                      Correo electrónico
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.fieldValue, { color: theme.muted }]}
+                    >
+                      {email}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            </SmoothReveal>
+
+            {/* Preferences */}
+            <SmoothReveal delay={85} distance={12}>
+              <View
+                style={[
+                  styles.card,
+                  { backgroundColor: theme.card, borderColor: theme.line },
+                ]}
+              >
+                <View style={styles.fieldRow}>
+                  <View
+                    style={[
+                      styles.fieldIcon,
+                      { backgroundColor: theme.cardSubtle },
+                    ]}
+                  >
+                    <Bell size={17} color={theme.tint} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.switchTitle, { color: theme.ink }]}>
+                      Recibir notificaciones
+                    </Text>
+                    <Text style={[styles.switchSub, { color: theme.muted }]}>
+                      Encomiendas, visitas y avisos de tu edificio
+                    </Text>
+                  </View>
+                  <Switch
+                    value={acceptsNotifications}
+                    onValueChange={(v) => {
+                      void Haptics.selectionAsync();
+                      toggleNotifications(v);
+                    }}
+                    trackColor={{
+                      true: VisitmePalette.cobalt,
+                      false: "rgba(100,116,139,0.28)",
+                    }}
+                    thumbColor="#FFFFFF"
+                  />
+                </View>
+              </View>
+            </SmoothReveal>
+          </>
+        )}
+      </ScrollView>
+
+      {!initializing && (
+        <View
+          style={[
+            styles.stickyFooter,
+            {
+              backgroundColor: theme.background,
+              borderTopColor: theme.line,
+              paddingBottom: Math.max(insets.bottom + 12, 20),
+            },
+          ]}
+        >
+          <TactilePressable
+            onPress={onSave}
+            disabled={saving}
+            style={[styles.saveBtn, saving && { opacity: 0.55 }]}
+          >
+            {saving ? (
+              <ActivityIndicator color={VisitmePalette.yellowInk} />
+            ) : (
+              <Text style={styles.saveBtnText}>Guardar cambios</Text>
+            )}
+          </TactilePressable>
+        </View>
+      )}
+    </KeyboardAvoidingView>
+  );
+}
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: "#f5f3ff",
+  root: { flex: 1 },
+  hero: {
+    backgroundColor: VisitmePalette.navy,
+    paddingHorizontal: 20,
+    paddingBottom: 24,
+    borderBottomLeftRadius: 30,
+    borderBottomRightRadius: 30,
   },
-  container: {
-    flex: 1,
-    backgroundColor: "#f5f3ff",
+  heroTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 16,
   },
-  loadingContainer: {
-    flex: 1,
+  heroBack: {
+    width: 38,
+    height: 38,
+    borderRadius: 99,
+    backgroundColor: "rgba(255,255,255,0.12)",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#f5f3ff",
   },
-  header: {
-    paddingBottom: 16,
-    paddingHorizontal: 24,
+  heroNavTitle: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 17,
+    color: "#FFFFFF",
   },
   avatarSection: {
     alignItems: "center",
+    gap: 10,
   },
-  avatarWrapper: {
-    width: 120,
-    height: 120,
-    borderRadius: 60,
-    backgroundColor: "#ede9fe",
-    alignItems: "center",
-    justifyContent: "center",
+  avatarWrap: {
     position: "relative",
   },
   avatar: {
-    width: 112,
-    height: 112,
-    borderRadius: 56,
+    width: 90,
+    height: 90,
+    borderRadius: 45,
+    borderWidth: 3,
+    borderColor: "rgba(255,255,255,0.28)",
   },
-  avatarButton: {
+  cameraBtn: {
     position: "absolute",
-    right: 8,
-    bottom: 8,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: "#ede9fe",
+    right: -2,
+    bottom: -2,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: VisitmePalette.yellow,
     alignItems: "center",
     justifyContent: "center",
+    borderWidth: 2,
+    borderColor: VisitmePalette.navy,
   },
-  headerSubtitle: {
-    marginTop: 12,
-    color: "#f3f4f6",
-    fontSize: 15,
+  heroSub: {
+    fontFamily: VisitmeFonts.medium,
+    fontSize: 13,
+    color: "#93B2E1",
   },
-  scrollContent: {
-    paddingHorizontal: 24,
-    paddingTop: 12,
-    gap: 16,
+  content: {
+    padding: 18,
+    gap: 15,
   },
   card: {
-    backgroundColor: "#fff",
     borderRadius: 24,
-    paddingHorizontal: 20,
-    paddingVertical: 20,
-    shadowColor: "#312e81",
-    shadowOpacity: 0.08,
-    shadowOffset: { width: 0, height: 12 },
-    shadowRadius: 24,
-    elevation: 6,
-    gap: 16,
+    borderWidth: 1,
+    overflow: "hidden",
   },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#1f2937",
+  cardTitle: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 14,
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 6,
   },
   fieldRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 16,
-  },
-  switchRow: {
-    justifyContent: "space-between",
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 13,
   },
   fieldIcon: {
-    width: 40,
-    height: 40,
+    width: 38,
+    height: 38,
     borderRadius: 12,
-    backgroundColor: "#ede9fe",
     alignItems: "center",
     justifyContent: "center",
   },
-  fieldContent: {
-    flex: 1,
-  },
   fieldLabel: {
-    fontSize: 14,
-    color: "#4b5563",
-    marginBottom: 4,
+    fontFamily: VisitmeFonts.semibold,
+    fontSize: 11.5,
+  },
+  input: {
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 15,
+    paddingVertical: 2,
   },
   fieldValue: {
-    fontSize: 15,
-    color: "#111827",
-    fontWeight: "600",
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 14.5,
+    marginTop: 2,
   },
-  fieldDescription: {
-    fontSize: 13,
-    color: "#6b7280",
-  },
-  textInput: {
-    fontSize: 15,
-    color: "#111827",
-    paddingVertical: 4,
-  },
-  clearButton: {
-    marginLeft: 56,
-    marginTop: 8,
-  },
-  clearButtonText: {
-    color: "#7c3aed",
-    fontSize: 13,
-    fontWeight: "500",
-  },
-  footer: {
-    marginTop: 0,
-    paddingHorizontal: 24,
-    paddingTop: 16,
-    backgroundColor: "#f5f3ff",
-  },
-  saveButton: {
-    backgroundColor: "#5b21b6",
-    paddingVertical: 16,
-    borderRadius: 16,
-    alignItems: "center",
-  },
-  saveButtonText: {
-    color: "#fff",
-    fontSize: 16,
-    fontWeight: "700",
-  },
-  datePickerOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    justifyContent: "flex-end",
-  },
-  datePickerBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(17, 24, 39, 0.35)",
-  },
-  datePickerContainer: {
-    backgroundColor: "#fff",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingBottom: Platform.OS === "ios" ? 32 : 0,
-    paddingTop: 12,
+  pickerWrap: {
     paddingHorizontal: 12,
+    paddingBottom: 10,
+  },
+  pickerActions: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    gap: 18,
+    paddingHorizontal: 10,
+    paddingTop: 4,
+  },
+  clearText: {
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 13.5,
+    color: VisitmePalette.danger,
+  },
+  doneText: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 13.5,
+  },
+  switchTitle: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 14.5,
+  },
+  switchSub: {
+    fontFamily: VisitmeFonts.regular,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  stickyFooter: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  saveBtn: {
+    backgroundColor: VisitmePalette.yellow,
+    minHeight: 52,
+    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  saveBtnText: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 15,
+    color: VisitmePalette.yellowInk,
   },
 });

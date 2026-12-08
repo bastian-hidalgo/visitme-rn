@@ -15,6 +15,8 @@ export interface ResidentContextType {
   selectedReservation: Reservation | null
   alertDetail: Alert | null
   residentDepartments: { department_id: string; label: string }[]
+  selectedDepartmentId: string | 'all'
+  setSelectedDepartmentId: (deptId: string | 'all') => void
 
   // 🔹 Estado de paneles
   isSurveyPanelOpen: boolean
@@ -35,8 +37,9 @@ export interface ResidentContextType {
   // 🔹 Acciones principales (fetch)
   fetchAlerts: () => void
   fetchReservations: (showAll?: boolean) => void
-  fetchVisits: () => void
-  fetchPackages: () => void
+  fetchVisits: (showAll?: boolean) => Promise<void>
+  fetchPackages: (showAll?: boolean) => Promise<void>
+  revokeVisit: (visitId: string) => Promise<{ ok: boolean; error?: string }>
   refreshSurveys: () => Promise<void>
   refreshAll: () => Promise<void>
   resetCommunityData: (options?: { loadingState?: boolean }) => void

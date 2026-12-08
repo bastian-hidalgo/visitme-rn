@@ -43,7 +43,8 @@ const WINDOW_WIDTH = Dimensions.get("window").width;
 const SCREEN_HORIZONTAL_PADDING = 20;
 const STEP_CARD_WIDTH = WINDOW_WIDTH - SCREEN_HORIZONTAL_PADDING * 2;
 const SPACE_CARD_GAP = 12;
-const SPACE_CARD_WIDTH = STEP_CARD_WIDTH * 0.88; // 👈 Peek effect: shows part of the next card
+const SPACE_CARD_SCALE = 0.85;
+const SPACE_CARD_WIDTH = Math.round(STEP_CARD_WIDTH * 0.88 * SPACE_CARD_SCALE);
 const SPACE_CARD_SNAP_INTERVAL = SPACE_CARD_WIDTH + SPACE_CARD_GAP;
 
 type StepId = "space" | "department" | "availability" | "schedule";
@@ -80,7 +81,10 @@ type DayAvailability = {
   label: string;
   amTaken: boolean;
   pmTaken: boolean;
+  legacyAmTaken: boolean;
+  legacyPmTaken: boolean;
   takenSectionIds: string[];
+  takenTimeRanges: string[];
   status: "available" | "partial" | "full";
 };
 
@@ -97,7 +101,7 @@ const BLOCKS = [
     range: "08:00 - 14:00",
     description: "Ideal para actividades familiares o reuniones matutinas.",
     block: "morning" as const,
-    gradient: ["#6d28d9", "#7c3aed"] as const,
+    gradient: ["#0D2245", "#1849B2"] as const,
   },
   {
     id: "afternoon" as const,
@@ -105,7 +109,7 @@ const BLOCKS = [
     range: "15:00 - 21:00",
     description: "Perfecto para celebraciones y encuentros al atardecer.",
     block: "afternoon" as const,
-    gradient: ["#4338ca", "#6366f1"] as const,
+    gradient: ["#16315E", "#0D2245"] as const,
   },
 ];
 
@@ -136,7 +140,7 @@ const STATUS_COLORS: Record<
   DayAvailability["status"],
   { background: string; text: string; label: string }
 > = {
-  available: { background: "#ede9fe", text: "#5b21b6", label: "Disponible" },
+  available: { background: "rgba(24, 73, 178, 0.12)", text: "#1849B2", label: "Disponible" },
   partial: { background: "#fef3c7", text: "#92400e", label: "Parcial" },
   full: { background: "#fee2e2", text: "#b91c1c", label: "Sin cupos" },
 };
@@ -385,14 +389,35 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
           },
         );
 
-        const grouped = (occupancyData ?? []).reduce<
+        type OccupancyRow = {
+          date: string | null;
+          block: "morning" | "afternoon" | null;
+          time_section_id: string | null;
+          start_time?: string | null;
+          end_time?: string | null;
+        };
+        const occupancyRows = (occupancyData ?? []) as OccupancyRow[];
+
+        console.log("[ReservationWizard] Disponibilidad RPC", {
+          spaceId,
+          communityId,
+          from: start.format("YYYY-MM-DD"),
+          to: end.format("YYYY-MM-DD"),
+          count: occupancyRows.length,
+          rows: occupancyRows.slice(0, 10),
+        });
+
+        const grouped = occupancyRows.reduce<
           Record<
             string,
             {
               amTaken: boolean;
               pmTaken: boolean;
+              legacyAmTaken: boolean;
+              legacyPmTaken: boolean;
               takenCount: number;
               takenSectionIds: string[];
+              takenTimeRanges: string[];
             }
           >
         >((acc, item) => {
@@ -401,14 +426,28 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
           const existing = acc[dateKey] || {
             amTaken: false,
             pmTaken: false,
+            legacyAmTaken: false,
+            legacyPmTaken: false,
             takenCount: 0,
             takenSectionIds: [],
+            takenTimeRanges: [],
           };
-          if (item.block === "morning") existing.amTaken = true;
-          if (item.block === "afternoon") existing.pmTaken = true;
+          if (item.block === "morning") {
+            existing.amTaken = true;
+            if (!item.time_section_id) existing.legacyAmTaken = true;
+          }
+          if (item.block === "afternoon") {
+            existing.pmTaken = true;
+            if (!item.time_section_id) existing.legacyPmTaken = true;
+          }
           existing.takenCount += 1;
           if (item.time_section_id) {
             existing.takenSectionIds.push(item.time_section_id);
+          }
+          if (item.start_time && item.end_time) {
+            existing.takenTimeRanges.push(
+              `${item.start_time.slice(0, 5)} - ${item.end_time.slice(0, 5)}`,
+            );
           }
           acc[dateKey] = existing;
           return acc;
@@ -421,8 +460,11 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
             const info = grouped[iso] || {
               amTaken: false,
               pmTaken: false,
+              legacyAmTaken: false,
+              legacyPmTaken: false,
               takenCount: 0,
               takenSectionIds: [],
+              takenTimeRanges: [],
             };
             const hasConfiguredSections = sections.length > 0;
             const isFull =
@@ -439,7 +481,10 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
               label: day.format("D MMM").replace(".", ""),
               amTaken: info.amTaken,
               pmTaken: info.pmTaken,
+              legacyAmTaken: info.legacyAmTaken,
+              legacyPmTaken: info.legacyPmTaken,
               takenSectionIds: info.takenSectionIds ?? [],
+              takenTimeRanges: info.takenTimeRanges ?? [],
               status,
             };
           },
@@ -837,7 +882,7 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
             range: `${formatTime(section.start_time)} - ${formatTime(section.end_time)}`,
             description: "Horario configurado por tu comunidad.",
             block: getBlockForSection(section),
-            gradient: ["#6d28d9", "#7c3aed"] as const,
+            gradient: ["#0D2245", "#1849B2"] as const,
           }))
         : BLOCKS,
     [timeSections],
@@ -934,7 +979,7 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
   if (loading) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator color="#7C3AED" size="large" />
+        <ActivityIndicator color="#1849B2" size="large" />
         <Text style={styles.loadingText}>Cargando datos...</Text>
       </View>
     );
@@ -965,7 +1010,7 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
     return (
       <View style={styles.successContainer}>
         <LinearGradient
-          colors={["#6d28d9", "#7c3aed"]}
+          colors={["#0D2245", "#1849B2"]}
           style={styles.successBadge}
         >
           <Check size={34} color="#fff" />
@@ -999,7 +1044,7 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
             style={styles.backButton}
             accessibilityRole="button"
           >
-            <ChevronLeft size={20} color="#6d28d9" />
+            <ChevronLeft size={20} color="#0D2245" />
             <Text style={styles.backButtonLabel}>Salir</Text>
           </Pressable>
         </View>
@@ -1240,13 +1285,13 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
                         </View>
                         <View style={styles.spaceChipRow}>
                           <View style={styles.spaceChip}>
-                            <Clock size={14} color="#ede9fe" />
+                            <Clock size={14} color="#EAF1FF" />
                             <Text style={styles.spaceChipText}>
                               {item.time_block_hours} h por bloque
                             </Text>
                           </View>
                           <View style={styles.spaceChip}>
-                            <Timer size={14} color="#ede9fe" />
+                            <Timer size={14} color="#EAF1FF" />
                             <Text style={styles.spaceChipText}>
                               {isSelected && costInfo
                                 ? `Costo: $${Math.round(costInfo.cost).toLocaleString("es-CL")}${costInfo.isGrace ? " (Gracia)" : ""}`
@@ -1352,7 +1397,7 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
             </Text>
             {availabilityLoading ? (
               <View style={styles.availabilityLoading}>
-                <ActivityIndicator color="#7C3AED" />
+                <ActivityIndicator color="#1849B2" />
                 <Text style={styles.loadingText}>
                   Obteniendo disponibilidad…
                 </Text>
@@ -1446,11 +1491,27 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
               {scheduleOptions.map((block) => {
                 const info = selectedDayInfo;
                 const isConfiguredSection = timeSections.length > 0;
+                const isToday = info?.iso === dayjs().format("YYYY-MM-DD");
+                const endTimePart = block.range.split("-")[1]?.trim();
+                const isPastSlot = Boolean(
+                  isToday &&
+                    endTimePart &&
+                    /^\d{2}:\d{2}$/.test(endTimePart) &&
+                    dayjs(`${info?.iso} ${endTimePart}`, "YYYY-MM-DD HH:mm").isBefore(
+                      dayjs(),
+                    ),
+                );
                 const isTaken = isConfiguredSection
-                  ? info?.takenSectionIds.includes(block.id)
+                  ? Boolean(
+                      info?.takenSectionIds.includes(block.id) ||
+                        info?.takenTimeRanges.includes(block.range) ||
+                        (block.block === "morning" && info?.legacyAmTaken) ||
+                        (block.block === "afternoon" && info?.legacyPmTaken),
+                    )
                   : block.id === "morning"
                     ? info?.amTaken
                     : info?.pmTaken;
+                const isUnavailable = Boolean(isTaken || isPastSlot);
                 const isSelected = isConfiguredSection
                   ? selectedTimeSectionId === block.id
                   : selectedBlock === block.id;
@@ -1460,17 +1521,17 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
                     style={[
                       styles.blockCard,
                       isSelected && styles.blockCardSelected,
-                      isTaken && styles.blockCardDisabled,
+                      isUnavailable && styles.blockCardDisabled,
                     ]}
                     onPress={() =>
-                      !isTaken
+                      !isUnavailable
                         ? handleSelectBlock(
                             block.block,
                             isConfiguredSection ? block.id : undefined,
                           )
                         : null
                     }
-                    disabled={Boolean(isTaken)}
+                    disabled={isUnavailable}
                   >
                     <LinearGradient
                       colors={block.gradient}
@@ -1486,7 +1547,11 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
                       </Text>
                       <View style={styles.blockFooter}>
                         <Text style={styles.blockStatus}>
-                          {isTaken ? "No disponible" : "Disponible"}
+                          {isTaken
+                            ? "No disponible"
+                            : isPastSlot
+                              ? "Horario finalizado"
+                              : "Disponible"}
                         </Text>
                       </View>
                     </LinearGradient>
@@ -1499,17 +1564,17 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
               <View style={styles.summaryCard}>
                 <Text style={styles.summaryTitle}>Resumen de tu reserva</Text>
                 <View style={styles.summaryRow}>
-                  <Users size={16} color="#4338ca" />
+                  <Users size={16} color="#1849B2" />
                   <Text style={styles.summaryText}>
                     {selectedDepartment.label}
                   </Text>
                 </View>
                 <View style={styles.summaryRow}>
-                  <MapPin size={16} color="#4338ca" />
+                  <MapPin size={16} color="#1849B2" />
                   <Text style={styles.summaryText}>{selectedSpace.name}</Text>
                 </View>
                 <View style={styles.summaryRow}>
-                  <Clock size={16} color="#4338ca" />
+                  <Clock size={16} color="#1849B2" />
                   <Text style={styles.summaryText}>
                     {formatLongDate(selectedDayInfo.iso)} ·{" "}
                     {selectedTimeSection
@@ -1563,7 +1628,7 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: "#ffffff",
+    backgroundColor: "#FAF7F2",
   },
   scrollContent: {
     paddingHorizontal: 20,
@@ -1582,14 +1647,16 @@ const styles = StyleSheet.create({
     alignItems: "center",
     alignSelf: "flex-start",
     paddingHorizontal: 14,
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderRadius: 999,
-    backgroundColor: "#f3e8ff",
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "rgba(13, 34, 69, 0.09)",
     gap: 6,
   },
   backButtonLabel: {
-    color: "#6d28d9",
-    fontWeight: "600",
+    color: "#0D2245",
+    fontWeight: "700",
     fontSize: 13,
   },
   headerCopy: {
@@ -1599,11 +1666,12 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     fontSize: 28,
-    fontWeight: "700",
-    color: "#1f2937",
+    fontWeight: "800",
+    letterSpacing: -0.6,
+    color: "#0D2245",
   },
   headerSubtitle: {
-    color: "#4b5563",
+    color: "#5C6B82",
     fontSize: 14,
     lineHeight: 20,
   },
@@ -1611,14 +1679,11 @@ const styles = StyleSheet.create({
     marginTop: 12,
     marginBottom: 12,
     borderRadius: 24,
-    backgroundColor: "#f5f3ff",
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "rgba(13, 34, 69, 0.09)",
     paddingVertical: 16,
     paddingHorizontal: 16,
-    shadowColor: "rgba(99, 102, 241, 0.14)",
-    shadowOpacity: 1,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 10 },
-    elevation: 6,
   },
   stepperTrackRow: {
     flexDirection: "row",
@@ -1631,19 +1696,19 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: "#e9d5ff",
+    backgroundColor: "#F4EFE6",
     justifyContent: "center",
     alignItems: "center",
   },
   stepperCircleActive: {
-    backgroundColor: "#7c3aed",
+    backgroundColor: "#0D2245",
     transform: [{ scale: 1.05 }],
   },
   stepperCircleComplete: {
-    backgroundColor: "#c4b5fd",
+    backgroundColor: "#1849B2",
   },
   stepperIndex: {
-    color: "#312e81",
+    color: "#0D2245",
     fontWeight: "700",
     fontSize: 14,
   },
@@ -1651,11 +1716,11 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 2,
     borderRadius: 999,
-    backgroundColor: "#e0e7ff",
+    backgroundColor: "rgba(13, 34, 69, 0.1)",
     marginHorizontal: 8,
   },
   stepperTrackActive: {
-    backgroundColor: "#7c3aed",
+    backgroundColor: "#1849B2",
   },
   stepperLabelsRow: {
     flexDirection: "row",
@@ -1668,16 +1733,16 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   stepperLabel: {
-    color: "#4338ca",
-    fontWeight: "600",
+    color: "#5C6B82",
+    fontWeight: "700",
     fontSize: 13,
   },
   stepperLabelActive: {
-    color: "#6d28d9",
+    color: "#0D2245",
   },
   stepperSummary: {
-    color: "#312e81",
-    fontWeight: "600",
+    color: "#1849B2",
+    fontWeight: "700",
     fontSize: 12,
   },
   stepperDescription: {
@@ -1736,15 +1801,15 @@ const styles = StyleSheet.create({
     backgroundColor: "#f9fafb",
   },
   departmentChipActive: {
-    borderColor: "#6d28d9",
-    backgroundColor: "#ede9fe",
+    borderColor: "#0D2245",
+    backgroundColor: "#EAF1FF",
   },
   departmentLabel: {
     fontWeight: "600",
     color: "#374151",
   },
   departmentLabelActive: {
-    color: "#5b21b6",
+    color: "#1849B2",
   },
   carouselList: {
     marginTop: 0,
@@ -1753,19 +1818,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20, // 👈 Offset to help with peek effect
   },
   spaceSlide: {
-    height: 360,
-    borderRadius: 24,
+    height: Math.round(360 * SPACE_CARD_SCALE),
+    borderRadius: 20,
     overflow: "hidden",
-    borderWidth: 1,
-    borderColor: "#e0e7ff",
     backgroundColor: "#1f2937",
   },
   spaceSlideSelected: {
-    borderColor: "#6d28d9",
     shadowColor: "rgba(109, 40, 217, 0.35)",
-    shadowOffset: { width: 0, height: 18 },
+    shadowOffset: { width: 0, height: 15 },
     shadowOpacity: 1,
-    shadowRadius: 32,
+    shadowRadius: 27,
     elevation: 14,
   },
   spaceImage: {
@@ -1780,61 +1842,60 @@ const styles = StyleSheet.create({
   },
   spaceContent: {
     flex: 1,
-    padding: 24,
+    padding: 20,
     justifyContent: "flex-end",
-    gap: 16,
+    gap: 14,
   },
   spaceHeader: {
-    gap: 6,
+    gap: 5,
   },
   spaceName: {
-    fontSize: 22,
+    fontSize: 19,
     fontWeight: "700",
     color: "#ffffff",
   },
   spaceDescription: {
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 12,
+    lineHeight: 16,
     color: "rgba(255,255,255,0.85)",
   },
   spaceChipRow: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 8,
+    gap: 7,
   },
   spaceChip: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 6,
+    gap: 7,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
     borderRadius: 999,
     backgroundColor: "rgba(255,255,255,0.18)",
   },
   spaceChipText: {
     color: "#f8fafc",
     fontWeight: "600",
-    fontSize: 12,
+    fontSize: 11,
   },
   spaceSelectedBadge: {
     position: "absolute",
-    top: 16,
-    right: 16,
+    top: 14,
+    right: 14,
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     borderRadius: 999,
     backgroundColor: "rgba(109,40,217,0.92)",
   },
   spaceSelectedBadgeLabel: {
     color: "#ffffff",
     fontWeight: "600",
-    fontSize: 12,
+    fontSize: 11,
   },
   spaceSlideLocked: {
-    borderColor: "#fca5a5",
     opacity: 0.9,
   },
   cooldownBadge: {
@@ -1874,10 +1935,10 @@ const styles = StyleSheet.create({
     backgroundColor: "#d1d5db",
   },
   carouselDotActive: {
-    backgroundColor: "#7c3aed",
+    backgroundColor: "#0D2245",
   },
   carouselDotSelected: {
-    backgroundColor: "#5b21b6",
+    backgroundColor: "#1849B2",
     transform: [{ scale: 1.2 }],
   },
   availabilityLoading: {
@@ -1910,8 +1971,8 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   dayCardSelected: {
-    borderColor: "#6d28d9",
-    backgroundColor: "#f5f3ff",
+    borderColor: "#0D2245",
+    backgroundColor: "#F4EFE6",
     shadowColor: "rgba(93, 63, 211, 0.2)",
     shadowOffset: { width: 0, height: 12 },
     shadowOpacity: 1,
@@ -1925,7 +1986,7 @@ const styles = StyleSheet.create({
     textTransform: "uppercase",
   },
   dayWeekdaySelected: {
-    color: "#5b21b6",
+    color: "#1849B2",
   },
   dayLabel: {
     fontSize: 18,
@@ -1933,19 +1994,19 @@ const styles = StyleSheet.create({
     color: "#1f2937",
   },
   dayLabelSelected: {
-    color: "#5b21b6",
+    color: "#1849B2",
   },
   dayStatusBadge: {
     marginTop: 6,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 999,
-    backgroundColor: "#e0e7ff",
+    backgroundColor: "rgba(13, 34, 69, 0.09)",
   },
   dayStatusText: {
     fontSize: 12,
     fontWeight: "600",
-    color: "#4338ca",
+    color: "#1849B2",
   },
   legendRow: {
     flexDirection: "row",
@@ -2031,7 +2092,7 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     backgroundColor: "#f9f5ff",
     borderWidth: 1,
-    borderColor: "#e0e7ff",
+    borderColor: "rgba(13, 34, 69, 0.09)",
     gap: 12,
   },
   summaryTitle: {
@@ -2054,7 +2115,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: "#e0e7ff",
+    borderTopColor: "rgba(13, 34, 69, 0.09)",
   },
   costBadgeBanner: {
     flexDirection: "row",
@@ -2076,8 +2137,8 @@ const styles = StyleSheet.create({
     borderColor: "#10b981",
   },
   costBadgeBannerPaid: {
-    backgroundColor: "#f5f3ff",
-    borderColor: "#7c3aed",
+    backgroundColor: "#F4EFE6",
+    borderColor: "#0D2245",
   },
   costBadgeIcon: {
     width: 40,
@@ -2090,7 +2151,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#10b981",
   },
   costBadgeIconPaid: {
-    backgroundColor: "#7c3aed",
+    backgroundColor: "#0D2245",
   },
   costBadgeTextContent: {
     flex: 1,
@@ -2104,7 +2165,7 @@ const styles = StyleSheet.create({
     color: "#065f46",
   },
   costBadgeLabelPaid: {
-    color: "#4338ca",
+    color: "#1849B2",
   },
   costBadgeDescription: {
     fontSize: 12,
@@ -2115,7 +2176,7 @@ const styles = StyleSheet.create({
     marginTop: 8,
     paddingTop: 16,
     borderTopWidth: 1,
-    borderTopColor: "#e0e7ff",
+    borderTopColor: "rgba(13, 34, 69, 0.09)",
     gap: 8,
   },
   summaryPaymentTitle: {
@@ -2152,18 +2213,18 @@ const styles = StyleSheet.create({
   },
   primaryButton: {
     marginTop: 24,
-    backgroundColor: "#6d28d9",
-    paddingVertical: 18,
+    backgroundColor: "#FCD535",
+    paddingVertical: 16,
     paddingHorizontal: 32,
-    borderRadius: 16,
+    borderRadius: 999,
     alignItems: "center",
   },
   primaryButtonDisabled: {
-    backgroundColor: "#c4b5fd",
+    backgroundColor: "rgba(252, 213, 53, 0.45)",
   },
   primaryButtonLabel: {
-    color: "#f8fafc",
-    fontWeight: "700",
+    color: "#172033",
+    fontWeight: "800",
     fontSize: 15,
   },
   secondaryButton: {
@@ -2184,7 +2245,7 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#ffffff",
+    backgroundColor: "#FAF7F2",
   },
   loadingText: {
     marginTop: 12,

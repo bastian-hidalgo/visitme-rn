@@ -1,427 +1,514 @@
-import { supabase } from '@/lib/supabase'
-import { format } from '@/lib/time'
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
-import { Check, FileText, ShieldAlert } from 'lucide-react-native'
-import { MotiView } from 'moti'
-import React, { useEffect, useState } from 'react'
-import { SafeAreaView } from 'react-native-safe-area-context'
 import {
-    ActivityIndicator,
-    ScrollView,
-    StatusBar,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View
-} from 'react-native'
+  SmoothReveal,
+  TactilePressable,
+} from "@/components/resident/MotionPrimitives";
+import { VisitmeLockMark } from "@/components/resident/VisitmeLockMark";
+import { VisitmeFonts, VisitmePalette } from "@/constants/theme";
+import { useVisitmeTheme } from "@/hooks/use-visitme-theme";
+import { supabase } from "@/lib/supabase";
+import { format } from "@/lib/time";
+import * as Haptics from "expo-haptics";
+import { Stack, useLocalSearchParams, useRouter } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import {
+  Check,
+  ChevronLeft,
+  FileText,
+  ShieldAlert,
+} from "lucide-react-native";
+import React, { useEffect, useState } from "react";
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 export default function ConsentSignatureScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>()
-  const router = useRouter()
-  
-  const [reservation, setReservation] = useState<any>(null)
-  const [loading, setLoading] = useState(true)
-  const [updating, setUpdating] = useState(false)
-  const [accepted, setAccepted] = useState(false)
-  const [success, setSuccess] = useState(false)
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const router = useRouter();
+  const theme = useVisitmeTheme();
+  const insets = useSafeAreaInsets();
+
+  const [reservation, setReservation] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [updating, setUpdating] = useState(false);
+  const [accepted, setAccepted] = useState(false);
+  const [success, setSuccess] = useState(false);
 
   useEffect(() => {
-    if (!id) return
-    void fetchReservation()
-  }, [id])
-
-  const fetchReservation = async () => {
-    try {
-      setLoading(true)
-      const { data, error } = await supabase
-        .from('common_space_reservations')
-        .select(`
-          *,
-          common_spaces (
-            name,
-            consent_text,
-            requires_consent
+    if (!id) return;
+    const fetchReservation = async () => {
+      try {
+        setLoading(true);
+        const { data, error } = await supabase
+          .from("common_space_reservations")
+          .select(
+            `
+            *,
+            common_spaces (
+              name,
+              consent_text,
+              requires_consent
+            )
+          `,
           )
-        `)
-        .eq('id', id)
-        .single()
+          .eq("id", id)
+          .single();
 
-      if (error) throw error
-      setReservation(data)
-      
-      if (data.resident_consent_given) {
-        setAccepted(true)
+        if (error) throw error;
+        setReservation(data);
+        if (data.resident_consent_given) {
+          setAccepted(true);
+        }
+      } catch (error) {
+        console.error("Error fetching reservation for consent:", error);
+      } finally {
+        setLoading(false);
       }
-    } catch (error) {
-      console.error('Error fetching reservation for consent:', error)
-    } finally {
-      setLoading(false)
-    }
-  }
+    };
+    void fetchReservation();
+  }, [id]);
 
   const handleAccept = async () => {
-    if (!accepted || updating) return
-    
+    if (!accepted || updating) return;
+
     try {
-      setUpdating(true)
+      setUpdating(true);
       const { error } = await supabase
-        .from('common_space_reservations')
+        .from("common_space_reservations")
         .update({
           resident_consent_given: true,
-          consent_timestamp: new Date().toISOString()
+          consent_timestamp: new Date().toISOString(),
         })
-        .eq('id', id)
+        .eq("id", id);
 
-      if (error) throw error
-      
-      setSuccess(true)
+      if (error) throw error;
+
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setSuccess(true);
       setTimeout(() => {
-        router.replace('/')
-      }, 2000)
+        router.replace("/(tabs)/reservations");
+      }, 1600);
     } catch (error) {
-      console.error('Error updating consent:', error)
-      setUpdating(false)
+      console.error("Error updating consent:", error);
+      setUpdating(false);
     }
-  }
+  };
 
   return (
-    <>
+    <View style={[styles.root, { backgroundColor: theme.background }]}>
       <Stack.Screen options={{ headerShown: false }} />
+      <StatusBar style="light" translucent />
+
       {loading ? (
         <View style={styles.center}>
-          <ActivityIndicator size="large" color="#7C3AED" />
+          <ActivityIndicator size="large" color={theme.tint} />
         </View>
       ) : !reservation ? (
         <View style={styles.center}>
-          <Text style={styles.errorText}>No se encontró la reserva.</Text>
-          <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-            <Text style={styles.backButtonText}>Volver</Text>
-          </TouchableOpacity>
+          <Text style={[styles.errorText, { color: theme.ink }]}>
+            No se encontró la reserva.
+          </Text>
+          <TactilePressable
+            style={[styles.backBtn, { backgroundColor: theme.card }]}
+            onPress={() => router.back()}
+          >
+            <Text style={[styles.backBtnText, { color: theme.ink }]}>
+              Volver
+            </Text>
+          </TactilePressable>
         </View>
       ) : success ? (
-        <View style={styles.successContainer}>
-          <MotiView
-            from={{ scale: 0, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={{ type: 'spring', damping: 10, stiffness: 100 }}
-            style={styles.successCircle}
-          >
-            <Check size={64} color="#FFFFFF" strokeWidth={3} />
-          </MotiView>
-          <Text style={styles.successTitle}>¡Consentimiento Aceptado!</Text>
-          <Text style={styles.successSub}>Tu reserva está lista para el check-in.</Text>
+        <View style={styles.successWrap}>
+          <SmoothReveal distance={16}>
+            <View style={styles.successCircle}>
+              <Check size={48} color="#FFFFFF" strokeWidth={3} />
+            </View>
+          </SmoothReveal>
+          <SmoothReveal delay={80} distance={10}>
+            <Text style={[styles.successTitle, { color: theme.ink }]}>
+              Consentimiento aceptado
+            </Text>
+            <Text style={[styles.successSub, { color: theme.muted }]}>
+              Tu reserva quedó lista para el check-in.
+            </Text>
+          </SmoothReveal>
         </View>
       ) : (
-        <SafeAreaView style={styles.container}>
-          <StatusBar barStyle="dark-content" />
-          <View style={styles.header}>
-            <Text style={styles.title}>Firma de Consentimiento</Text>
-            <Text style={styles.subtitle}>{reservation.common_spaces?.name}</Text>
-            <Text style={styles.dateText}>{format(reservation.date, 'DD/MM/YYYY')}</Text>
+        <>
+          {/* Deep Navy Header */}
+          <View style={[styles.hero, { paddingTop: insets.top + 12 }]}>
+            <View style={styles.heroTop}>
+              <Pressable
+                onPress={() => router.back()}
+                style={styles.heroBack}
+                accessibilityLabel="Volver"
+              >
+                <ChevronLeft size={20} color="#FFFFFF" />
+              </Pressable>
+              <View style={styles.heroBadge}>
+                <VisitmeLockMark size={16} />
+                <Text style={styles.heroBadgeText}>
+                  {format(reservation.date, "DD/MM/YYYY")}
+                </Text>
+              </View>
+              <View style={{ width: 38 }} />
+            </View>
+            <Text style={styles.heroTitle}>Firma de consentimiento</Text>
+            <Text style={styles.heroSub}>
+              {reservation.common_spaces?.name || "Espacio común"}
+            </Text>
           </View>
 
-          <ScrollView 
-            style={styles.content} 
+          <ScrollView
+            style={{ flex: 1 }}
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
           >
-            {!reservation.resident_consent_given && (
-              <MotiView 
-                from={{ opacity: 0, translateY: -10 }}
-                animate={{ opacity: 1, translateY: 0 }}
-                style={styles.warningBox}
+            {!reservation.resident_consent_given ? (
+              <SmoothReveal delay={40} distance={10}>
+                <View style={styles.warningBox}>
+                  <ShieldAlert size={18} color={VisitmePalette.coral} />
+                  <Text style={styles.warningText}>
+                    Esta aceptación es obligatoria para iniciar tu reserva.
+                  </Text>
+                </View>
+              </SmoothReveal>
+            ) : (
+              <View style={styles.acceptedPill}>
+                <Check size={15} color={VisitmePalette.emeraldInk} />
+                <Text style={styles.acceptedText}>
+                  Aceptado el{" "}
+                  {reservation.consent_timestamp
+                    ? format(
+                        reservation.consent_timestamp,
+                        "DD/MM/YYYY [a las] HH:mm",
+                      )
+                    : "fecha registrada"}
+                </Text>
+              </View>
+            )}
+
+            <SmoothReveal delay={90} distance={12}>
+              <View
+                style={[
+                  styles.legalCard,
+                  { backgroundColor: theme.card, borderColor: theme.line },
+                ]}
               >
-                <ShieldAlert size={20} color="#991B1B" />
-                <Text style={styles.warningText}>
-                  Esta acción es obligatoria para comenzar tu reserva.
-                </Text>
-              </MotiView>
-            )}
-
-            {reservation.resident_consent_given && (
-              <View style={styles.statusBadge}>
-                <Check size={16} color="#065F46" />
-                <Text style={styles.statusText}>
-                  Aceptado el {reservation.consent_timestamp ? format(reservation.consent_timestamp, 'DD/MM/YYYY [a las] HH:mm') : 'fecha desconocida'}
+                <View style={styles.legalHeader}>
+                  <View
+                    style={[
+                      styles.legalIcon,
+                      { backgroundColor: theme.cardSubtle },
+                    ]}
+                  >
+                    <FileText size={18} color={theme.tint} />
+                  </View>
+                  <Text style={[styles.legalTitle, { color: theme.ink }]}>
+                    Términos de uso y responsabilidad
+                  </Text>
+                </View>
+                <View
+                  style={[styles.divider, { backgroundColor: theme.line }]}
+                />
+                <Text style={[styles.consentText, { color: theme.muted }]}>
+                  {reservation.common_spaces?.consent_text ||
+                    "No se han definido términos para este espacio."}
                 </Text>
               </View>
-            )}
-
-            <View style={styles.legalPaper}>
-              <View style={styles.legalHeader}>
-                <FileText size={24} color="#6B7280" />
-                <Text style={styles.legalTitle}>Términos de Uso y Responsabilidad</Text>
-              </View>
-              <View style={styles.divider} />
-              <Text style={styles.consentText}>
-                {reservation.common_spaces?.consent_text || 'No se han definido términos para este espacio.'}
-              </Text>
-            </View>
+            </SmoothReveal>
           </ScrollView>
 
-          {!reservation.resident_consent_given && (
-            <View style={styles.footer}>
-              <TouchableOpacity 
-                style={styles.checkboxContainer} 
-                onPress={() => setAccepted(!accepted)}
-                activeOpacity={0.7}
+          <View
+            style={[
+              styles.footer,
+              {
+                backgroundColor: theme.card,
+                borderTopColor: theme.line,
+                paddingBottom: Math.max(insets.bottom + 12, 22),
+              },
+            ]}
+          >
+            {!reservation.resident_consent_given ? (
+              <>
+                <Pressable
+                  style={styles.checkboxRow}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    setAccepted(!accepted);
+                  }}
+                >
+                  <View
+                    style={[
+                      styles.checkbox,
+                      { borderColor: theme.muted },
+                      accepted && styles.checkboxActive,
+                    ]}
+                  >
+                    {accepted && (
+                      <Check size={14} color="#FFFFFF" strokeWidth={3} />
+                    )}
+                  </View>
+                  <Text style={[styles.checkboxLabel, { color: theme.ink }]}>
+                    He leído y acepto los términos y condiciones de este espacio.
+                  </Text>
+                </Pressable>
+
+                <TactilePressable
+                  onPress={handleAccept}
+                  disabled={!accepted || updating}
+                  style={[
+                    styles.submitBtn,
+                    (!accepted || updating) && { opacity: 0.45 },
+                  ]}
+                >
+                  {updating ? (
+                    <ActivityIndicator color={VisitmePalette.yellowInk} />
+                  ) : (
+                    <Text style={styles.submitBtnText}>
+                      Confirmar y aceptar
+                    </Text>
+                  )}
+                </TactilePressable>
+              </>
+            ) : (
+              <TactilePressable
+                style={[styles.submitBtn, { backgroundColor: VisitmePalette.navy }]}
+                onPress={() => router.replace("/(tabs)/reservations")}
               >
-                <View style={[styles.checkbox, accepted && styles.checkboxActive]}>
-                  {accepted && <Check size={16} color="#FFFFFF" strokeWidth={3} />}
-                </View>
-                <Text style={styles.checkboxLabel}>
-                  He leído y acepto los términos y condiciones para el uso de este espacio.
+                <Text style={[styles.submitBtnText, { color: "#FFFFFF" }]}>
+                  Volver a mis reservas
                 </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity 
-                style={[
-                  styles.submitButton, 
-                  (!accepted || updating) && styles.submitButtonDisabled
-                ]} 
-                onPress={handleAccept}
-                disabled={!accepted || updating}
-              >
-                {updating ? (
-                  <ActivityIndicator color="#FFFFFF" />
-                ) : (
-                  <Text style={styles.submitButtonText}>Confirmar y Aceptar</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {reservation.resident_consent_given && (
-            <View style={styles.footer}>
-               <TouchableOpacity 
-                style={styles.backDashboardButton} 
-                onPress={() => router.replace('/')}
-              >
-                <Text style={styles.backDashboardButtonText}>Ir al Dashboard</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-        </SafeAreaView>
+              </TactilePressable>
+            )}
+          </View>
+        </>
       )}
-    </>
-  )
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F9FAFB',
-  },
+  root: { flex: 1 },
   center: {
     flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 24,
+    gap: 14,
   },
-  header: {
-    paddingTop: 40,
-    paddingBottom: 24,
-    paddingHorizontal: 24,
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: '#F3F4F6',
-    alignItems: 'center',
+  hero: {
+    backgroundColor: VisitmePalette.navy,
+    paddingHorizontal: 20,
+    paddingBottom: 22,
+    borderBottomLeftRadius: 28,
+    borderBottomRightRadius: 28,
   },
-  title: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: '#111827',
+  heroTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 14,
   },
-  subtitle: {
-    fontSize: 16,
-    color: '#4B5563',
-    marginTop: 4,
+  heroBack: {
+    width: 38,
+    height: 38,
+    borderRadius: 99,
+    backgroundColor: "rgba(255,255,255,0.12)",
+    alignItems: "center",
+    justifyContent: "center",
   },
-  dateText: {
+  heroBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    backgroundColor: "rgba(255,255,255,0.12)",
+    paddingVertical: 6,
+    paddingLeft: 8,
+    paddingRight: 12,
+    borderRadius: 999,
+  },
+  miniLock: {
+    width: 16,
+    height: 18,
+    borderRadius: 6,
+    backgroundColor: VisitmePalette.coral,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  miniLockHole: {
+    width: 4,
+    height: 6,
+    borderRadius: 2,
+    backgroundColor: VisitmePalette.navy,
+  },
+  heroBadgeText: {
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 12,
+    color: "#FFFFFF",
+  },
+  heroTitle: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 24,
+    letterSpacing: -0.6,
+    color: "#FFFFFF",
+  },
+  heroSub: {
+    fontFamily: VisitmeFonts.medium,
     fontSize: 14,
-    color: '#9CA3AF',
+    color: "#93B2E1",
     marginTop: 2,
   },
-  content: {
-    flex: 1,
-  },
   scrollContent: {
-    padding: 20,
-    paddingBottom: 40,
+    padding: 18,
+    gap: 14,
+    paddingBottom: 32,
   },
   warningBox: {
-    backgroundColor: '#FEF2F2',
-    borderWidth: 1,
-    borderColor: '#FCA5A5',
-    borderRadius: 12,
-    padding: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginBottom: 20,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: "rgba(230,90,59,0.12)",
+    borderRadius: 18,
+    padding: 14,
   },
   warningText: {
-    fontSize: 14,
-    color: '#991B1B',
-    fontWeight: '600',
     flex: 1,
-  },
-  statusBadge: {
-    backgroundColor: '#D1FAE5',
-    borderRadius: 20,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    alignSelf: 'flex-start',
-    marginBottom: 20,
-  },
-  statusText: {
+    fontFamily: VisitmeFonts.bold,
     fontSize: 13,
-    color: '#065F46',
-    fontWeight: '600',
+    color: VisitmePalette.coral,
   },
-  legalPaper: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 8,
-    padding: 24,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 10,
-    elevation: 2,
+  acceptedPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    alignSelf: "flex-start",
+    backgroundColor: VisitmePalette.emeraldSoft,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
+  acceptedText: {
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 12.5,
+    color: VisitmePalette.emeraldInk,
+  },
+  legalCard: {
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    padding: 18,
   },
   legalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginBottom: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginBottom: 14,
+  },
+  legalIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
   },
   legalTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#374151',
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 15,
+    flex: 1,
   },
   divider: {
-    height: 1,
-    backgroundColor: '#F3F4F6',
-    marginBottom: 16,
+    height: StyleSheet.hairlineWidth,
+    marginBottom: 14,
   },
   consentText: {
-    fontSize: 15,
-    lineHeight: 24,
-    color: '#4B5563',
-    textAlign: 'justify',
+    fontFamily: VisitmeFonts.regular,
+    fontSize: 14.5,
+    lineHeight: 23,
   },
   footer: {
-    backgroundColor: '#FFFFFF',
-    padding: 24,
-    borderTopWidth: 1,
-    borderTopColor: '#F3F4F6',
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 14,
   },
-  checkboxContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  checkboxRow: {
+    flexDirection: "row",
+    alignItems: "center",
     gap: 12,
-    marginBottom: 20,
   },
   checkbox: {
     width: 24,
     height: 24,
-    borderRadius: 6,
+    borderRadius: 8,
     borderWidth: 2,
-    borderColor: '#D1D5DB',
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   checkboxActive: {
-    backgroundColor: '#7C3AED',
-    borderColor: '#7C3AED',
+    backgroundColor: VisitmePalette.navy,
+    borderColor: VisitmePalette.navy,
   },
   checkboxLabel: {
-    fontSize: 14,
-    color: '#4B5563',
     flex: 1,
-    lineHeight: 20,
+    fontFamily: VisitmeFonts.semibold,
+    fontSize: 13.5,
+    lineHeight: 19,
   },
-  submitButton: {
-    backgroundColor: '#7C3AED',
-    height: 56,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#7C3AED',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
-    elevation: 4,
+  submitBtn: {
+    backgroundColor: VisitmePalette.yellow,
+    minHeight: 52,
+    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  submitButtonDisabled: {
-    backgroundColor: '#E5E7EB',
-    shadowOpacity: 0,
-    elevation: 0,
+  submitBtnText: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 15,
+    color: VisitmePalette.yellowInk,
   },
-  submitButtonText: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  backDashboardButton: {
-    height: 56,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-  },
-  backDashboardButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#374151',
-  },
-  successContainer: {
+  successWrap: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 40,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 32,
+    gap: 18,
   },
   successCircle: {
-    width: 120,
-    height: 120,
-    borderRadius: 60,
-    backgroundColor: '#10B981',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 32,
+    width: 96,
+    height: 96,
+    borderRadius: 48,
+    backgroundColor: VisitmePalette.emerald,
+    alignItems: "center",
+    justifyContent: "center",
   },
   successTitle: {
+    fontFamily: VisitmeFonts.extrabold,
     fontSize: 24,
-    fontWeight: '800',
-    color: '#111827',
-    marginBottom: 12,
-    textAlign: 'center',
+    textAlign: "center",
+    letterSpacing: -0.5,
   },
   successSub: {
-    fontSize: 16,
-    color: '#6B7280',
-    textAlign: 'center',
+    fontFamily: VisitmeFonts.medium,
+    fontSize: 14.5,
+    textAlign: "center",
+    marginTop: 6,
   },
   errorText: {
-    fontSize: 16,
-    color: '#EF4444',
-    marginBottom: 20,
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 15,
   },
-  backButton: {
-    paddingHorizontal: 24,
+  backBtn: {
+    paddingHorizontal: 22,
     paddingVertical: 12,
-    backgroundColor: '#F3F4F6',
-    borderRadius: 8,
+    borderRadius: 999,
   },
-  backButtonText: {
-    color: '#4B5563',
-    fontWeight: '600',
-  }
-})
+  backBtnText: {
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 14,
+  },
+});

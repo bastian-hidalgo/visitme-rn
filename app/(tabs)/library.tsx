@@ -1,5 +1,15 @@
 import DocumentCard from "@/components/resident/documents/DocumentCard";
+import {
+  SmoothReveal,
+  VisitmeSkeleton,
+} from "@/components/resident/MotionPrimitives";
 import { SKIP_COMMUNITY_AUTO_REDIRECT_KEY } from "@/constants/storageKeys";
+import {
+  VisitmeFonts,
+  VisitmePalette,
+  VisitmePieces,
+} from "@/constants/theme";
+import { useVisitmeTheme } from "@/hooks/use-visitme-theme";
 import {
   COMMUNITY_DOCUMENT_CATEGORY_OPTIONS,
   sortCommunityDocuments,
@@ -10,29 +20,29 @@ import { supabase } from "@/lib/supabase";
 import { useSupabaseAuth } from "@/providers/supabase-auth-provider";
 import { useUser } from "@/providers/user-provider";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as Haptics from "expo-haptics";
+import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import { ArrowLeft, FileText, Filter, Search } from "lucide-react-native";
+import { StatusBar } from "expo-status-bar";
+import { ChevronLeft, FileText, Search } from "lucide-react-native";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ActivityIndicator,
   FlatList,
+  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from "react-native";
-import {
-  SafeAreaView,
-  useSafeAreaInsets,
-} from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Toast from "react-native-toast-message";
 
 export default function CommunityLibraryScreen() {
   const router = useRouter();
+  const theme = useVisitmeTheme();
   const params = useLocalSearchParams();
   const { session, isLoading: authLoading } = useSupabaseAuth();
   const {
@@ -59,12 +69,10 @@ export default function CommunityLibraryScreen() {
 
   useEffect(() => {
     if (authLoading || userLoading) return;
-
     if (!session) {
       router.replace("/login");
       return;
     }
-
     if (!id) {
       router.replace("/choose-community");
       return;
@@ -72,7 +80,6 @@ export default function CommunityLibraryScreen() {
 
     const checkCommunity = async () => {
       setAllowed(false);
-
       const selected =
         (await AsyncStorage.getItem("selected_community")) || userCommunitySlug;
 
@@ -89,7 +96,6 @@ export default function CommunityLibraryScreen() {
         });
         return;
       }
-
       setAllowed(true);
     };
 
@@ -150,359 +156,292 @@ export default function CommunityLibraryScreen() {
     setRefreshing(false);
   };
 
-  if (authLoading || userLoading || !allowed) {
-    return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#7c3aed" />
-      </View>
-    );
-  }
-
   return (
-    <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
+    <View style={[styles.root, { backgroundColor: theme.background }]}>
       <Stack.Screen options={{ headerShown: false }} />
+      <StatusBar style="light" translucent />
 
-      <LinearGradient
-        colors={["#7C3AED", "#5B21B6"]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={[styles.hero, { paddingTop: insets.top }]}
-      >
-        <View style={styles.heroHeader}>
-          <TouchableOpacity
+      {/* Deep Navy Hero with Subtle Book Backdrop */}
+      <View style={[styles.hero, { paddingTop: insets.top + 12 }]}>
+        <Image
+          source={VisitmePieces.reservationsBook}
+          style={styles.heroBg}
+          contentFit="cover"
+        />
+        <LinearGradient
+          colors={[
+            "rgba(13, 34, 69, 0.94)",
+            "rgba(13, 34, 69, 0.80)",
+            "rgba(13, 34, 69, 0.62)",
+          ]}
+          locations={[0, 0.55, 1]}
+          start={{ x: 0, y: 0.2 }}
+          end={{ x: 1, y: 0.9 }}
+          style={StyleSheet.absoluteFill}
+        />
+
+        <View style={styles.heroTop}>
+          <Pressable
             onPress={() => router.back()}
-            style={styles.backButton}
+            accessibilityLabel="Volver"
+            hitSlop={10}
+            style={styles.heroBack}
           >
-            <ArrowLeft size={18} color="#fff" />
-          </TouchableOpacity>
-          <View style={styles.heroTitleWrapper}>
-            <Text style={styles.heroEyebrow}>Documentos</Text>
-            <Text style={styles.heroTitle}>Biblioteca digital</Text>
-            <Text style={styles.heroSubtitle} numberOfLines={2}>
-              Accede a los archivos públicos de{" "}
-              {communityName || "tu comunidad"} sin salir del dashboard.
+            <ChevronLeft size={20} color="#FFFFFF" />
+          </Pressable>
+
+          <View style={styles.countPill}>
+            <FileText size={13} color={VisitmePalette.yellow} />
+            <Text style={styles.countPillText}>
+              {loading ? "…" : `${documents.length} archivos`}
             </Text>
           </View>
-          <View style={styles.heroIcon}>
-            <FileText size={26} color="#FDE68A" />
-          </View>
         </View>
 
-        <View style={styles.heroStats}>
-          <View>
-            <Text style={styles.heroStatNumber}>{documents.length}</Text>
-            <Text style={styles.heroStatLabel}>documentos disponibles</Text>
-          </View>
-          {!loading && (
-            <View style={styles.resultBadge}>
-              <Text style={styles.resultBadgeText}>
-                {filteredDocuments.length} resultado
-                {filteredDocuments.length === 1 ? "" : "s"}
-              </Text>
-            </View>
-          )}
+        <Text style={styles.heroTitle}>Biblioteca digital</Text>
+        <Text style={styles.heroSub} numberOfLines={2}>
+          Reglamentos, actas y documentos de {communityName || "tu comunidad"}
+        </Text>
+      </View>
+
+      {/* Search & Category Chips */}
+      <View style={styles.filtersWrap}>
+        <View
+          style={[
+            styles.searchBox,
+            { backgroundColor: theme.card, borderColor: theme.line },
+          ]}
+        >
+          <Search size={17} color={theme.muted} />
+          <TextInput
+            placeholder="Buscar documento..."
+            placeholderTextColor={theme.muted}
+            value={searchTerm}
+            onChangeText={setSearchTerm}
+            style={[styles.searchInput, { color: theme.ink }]}
+            autoCorrect={false}
+          />
         </View>
-      </LinearGradient>
 
-      <View style={[styles.content, { paddingBottom: insets.bottom + 12 }]}>
-        <View style={styles.filtersCard}>
-          <View style={styles.searchRow}>
-            <View style={styles.searchIcon}>
-              <Search size={18} color="#6b7280" />
-            </View>
-            <TextInput
-              placeholder="Buscar por título o descripción"
-              placeholderTextColor="#9ca3af"
-              value={searchTerm}
-              onChangeText={setSearchTerm}
-              style={styles.searchInput}
-              autoCorrect={false}
-            />
-            <Filter size={18} color="#6b7280" />
-          </View>
-
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.chipsRow}
-          >
-            <TouchableOpacity
-              onPress={() => setCategoryFilter("all")}
-              style={[
-                styles.chip,
-                categoryFilter === "all" && styles.chipActive,
-              ]}
-            >
-              <Text
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.chipsRow}
+        >
+          {[
+            { value: "all" as const, label: "Todas" },
+            ...COMMUNITY_DOCUMENT_CATEGORY_OPTIONS,
+          ].map((option) => {
+            const active = categoryFilter === option.value;
+            return (
+              <Pressable
+                key={option.value}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  setCategoryFilter(option.value);
+                }}
                 style={[
-                  styles.chipText,
-                  categoryFilter === "all" && styles.chipTextActive,
+                  styles.chip,
+                  {
+                    backgroundColor: active ? VisitmePalette.navy : theme.card,
+                    borderColor: active ? VisitmePalette.navy : theme.line,
+                  },
                 ]}
               >
-                Todas
-              </Text>
-            </TouchableOpacity>
-            {COMMUNITY_DOCUMENT_CATEGORY_OPTIONS.map((option) => {
-              const isActive = categoryFilter === option.value;
-              return (
-                <TouchableOpacity
-                  key={option.value}
-                  onPress={() => setCategoryFilter(option.value)}
-                  style={[styles.chip, isActive && styles.chipActive]}
+                <Text
+                  style={[
+                    styles.chipText,
+                    { color: active ? "#FFFFFF" : theme.ink },
+                  ]}
                 >
-                  <Text
-                    style={[styles.chipText, isActive && styles.chipTextActive]}
-                  >
-                    {option.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-        </View>
-
-        {loading ? (
-          <View style={styles.loadingContent}>
-            <ActivityIndicator size="large" color="#7c3aed" />
-            <Text style={styles.loadingText}>Cargando biblioteca...</Text>
-          </View>
-        ) : filteredDocuments.length === 0 ? (
-          <View style={styles.emptyState}>
-            <View style={styles.emptyIcon}>
-              <FileText size={28} color="#a78bfa" />
-            </View>
-            <Text style={styles.emptyTitle}>Aún no hay documentos</Text>
-            <Text style={styles.emptyText}>
-              Cuando tu administración publique información aquí podrás
-              revisarla desde esta sección.
-            </Text>
-          </View>
-        ) : (
-          <FlatList
-            data={filteredDocuments}
-            keyExtractor={(item) => item.id}
-            contentContainerStyle={styles.listContent}
-            showsVerticalScrollIndicator={false}
-            ItemSeparatorComponent={() => <View style={{ height: 12 }} />}
-            refreshControl={
-              <RefreshControl
-                refreshing={refreshing}
-                onRefresh={handleRefresh}
-                colors={["#7c3aed"]}
-                tintColor="#7c3aed"
-              />
-            }
-            renderItem={({ item }) => <DocumentCard document={item} />}
-          />
-        )}
+                  {option.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
       </View>
 
+      {/* Content */}
+      {authLoading || userLoading || !allowed || loading ? (
+        <View style={styles.skeletonList}>
+          {[0, 1, 2].map((i) => (
+            <VisitmeSkeleton key={i} height={96} borderRadius={22} />
+          ))}
+        </View>
+      ) : filteredDocuments.length === 0 ? (
+        <SmoothReveal delay={50} distance={12} style={styles.emptyWrap}>
+          <View
+            style={[
+              styles.emptyCard,
+              { backgroundColor: theme.card, borderColor: theme.line },
+            ]}
+          >
+            <View
+              style={[styles.emptyIcon, { backgroundColor: theme.cardSubtle }]}
+            >
+              <FileText size={24} color={theme.tint} />
+            </View>
+            <Text style={[styles.emptyTitle, { color: theme.ink }]}>
+              Aún no hay documentos
+            </Text>
+            <Text style={[styles.emptySub, { color: theme.muted }]}>
+              Cuando tu administración publique reglamentos o actas, aparecerán aquí.
+            </Text>
+          </View>
+        </SmoothReveal>
+      ) : (
+        <FlatList
+          data={filteredDocuments}
+          keyExtractor={(item) => item.id}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{
+            paddingHorizontal: 18,
+            paddingTop: 6,
+            paddingBottom: Math.max(insets.bottom + 116, 128),
+            gap: 12,
+          }}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={handleRefresh}
+              tintColor={theme.tint}
+            />
+          }
+          renderItem={({ item, index }) => (
+            <SmoothReveal delay={Math.min(index * 45, 180)} distance={12}>
+              <DocumentCard document={item} />
+            </SmoothReveal>
+          )}
+        />
+      )}
+
       <Toast />
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: "#f5f3ff",
-  },
-  loadingContainer: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#f5f3ff",
-  },
+  root: { flex: 1 },
   hero: {
-    paddingHorizontal: 18,
-    paddingBottom: 18,
-    borderBottomLeftRadius: 26,
-    borderBottomRightRadius: 26,
+    backgroundColor: VisitmePalette.navy,
+    paddingHorizontal: 20,
+    paddingBottom: 22,
+    borderBottomLeftRadius: 30,
+    borderBottomRightRadius: 30,
+    overflow: "hidden",
+    position: "relative",
   },
-  heroHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 14,
+  heroBg: {
+    ...StyleSheet.absoluteFillObject,
+    opacity: 0.6,
   },
-  backButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: "rgba(255,255,255,0.12)",
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.16)",
-  },
-  heroTitleWrapper: {
-    flex: 1,
-    gap: 4,
-  },
-  heroEyebrow: {
-    color: "rgba(255,255,255,0.7)",
-    fontWeight: "700",
-    fontSize: 12,
-    letterSpacing: 1,
-    textTransform: "uppercase",
-  },
-  heroTitle: {
-    color: "#fff",
-    fontSize: 22,
-    fontWeight: "800",
-  },
-  heroSubtitle: {
-    color: "rgba(255,255,255,0.9)",
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  heroIcon: {
-    width: 46,
-    height: 46,
-    borderRadius: 14,
-    backgroundColor: "rgba(255,255,255,0.08)",
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.15)",
-  },
-  heroStats: {
-    marginTop: 14,
+  heroTop: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    marginBottom: 14,
   },
-  heroStatNumber: {
-    color: "#fff",
-    fontSize: 28,
-    fontWeight: "800",
+  heroBack: {
+    width: 38,
+    height: 38,
+    borderRadius: 99,
+    backgroundColor: "rgba(255,255,255,0.14)",
+    alignItems: "center",
+    justifyContent: "center",
   },
-  heroStatLabel: {
-    color: "rgba(255,255,255,0.8)",
-    fontSize: 12,
-    textTransform: "uppercase",
-    letterSpacing: 0.6,
-    marginTop: 2,
-  },
-  resultBadge: {
+  countPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
     backgroundColor: "rgba(255,255,255,0.14)",
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 999,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.3)",
   },
-  resultBadgeText: {
-    color: "#fff",
-    fontWeight: "700",
+  countPillText: {
+    fontFamily: VisitmeFonts.bold,
     fontSize: 12,
-    letterSpacing: 0.5,
+    color: "#FFFFFF",
   },
-  content: {
-    flex: 1,
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    gap: 14,
+  heroTitle: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 28,
+    letterSpacing: -0.7,
+    color: "#FFFFFF",
   },
-  filtersCard: {
-    backgroundColor: "#fff",
-    borderRadius: 18,
-    padding: 14,
-    gap: 12,
-    shadowColor: "rgba(17,24,39,0.08)",
-    shadowOpacity: 1,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 2,
+  heroSub: {
+    fontFamily: VisitmeFonts.medium,
+    fontSize: 13.5,
+    color: "#93B2E1",
+    marginTop: 3,
   },
-  searchRow: {
+  filtersWrap: {
+    paddingHorizontal: 18,
+    paddingTop: 14,
+    paddingBottom: 10,
+    gap: 10,
+  },
+  searchBox: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#f9fafb",
-    borderRadius: 12,
-    paddingHorizontal: 12,
+    gap: 10,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: "#e5e7eb",
-    gap: 8,
-  },
-  searchIcon: {
-    width: 28,
-    height: 28,
-    alignItems: "center",
-    justifyContent: "center",
+    paddingHorizontal: 14,
+    minHeight: 48,
   },
   searchInput: {
     flex: 1,
-    paddingVertical: 10,
-    fontSize: 14,
-    color: "#111827",
+    fontFamily: VisitmeFonts.medium,
+    fontSize: 14.5,
+    paddingVertical: 8,
   },
   chipsRow: {
     gap: 8,
-    paddingHorizontal: 2,
   },
   chip: {
+    borderWidth: 1,
+    borderRadius: 999,
     paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: 999,
-    backgroundColor: "#f4f4f5",
-    borderWidth: 1,
-    borderColor: "#e5e7eb",
-  },
-  chipActive: {
-    backgroundColor: "#ede9fe",
-    borderColor: "#c4b5fd",
   },
   chipText: {
-    color: "#4b5563",
-    fontWeight: "700",
-    fontSize: 13,
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 12.5,
   },
-  chipTextActive: {
-    color: "#5b21b6",
+  skeletonList: {
+    paddingHorizontal: 18,
+    paddingTop: 6,
+    gap: 12,
   },
-  loadingContent: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 10,
+  emptyWrap: {
+    paddingHorizontal: 18,
+    paddingTop: 12,
   },
-  loadingText: {
-    color: "#6b7280",
-    fontWeight: "600",
-  },
-  emptyState: {
-    backgroundColor: "#fff",
-    borderRadius: 18,
-    padding: 18,
+  emptyCard: {
+    borderRadius: 24,
+    borderWidth: 1,
+    padding: 26,
     alignItems: "center",
     gap: 8,
-    shadowColor: "rgba(17, 24, 39, 0.06)",
-    shadowOpacity: 1,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 1,
   },
   emptyIcon: {
-    width: 56,
-    height: 56,
-    borderRadius: 18,
-    backgroundColor: "#f4f4f5",
+    width: 50,
+    height: 50,
+    borderRadius: 16,
     alignItems: "center",
     justifyContent: "center",
+    marginBottom: 4,
   },
   emptyTitle: {
-    fontSize: 18,
-    fontWeight: "800",
-    color: "#111827",
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 17,
   },
-  emptyText: {
+  emptySub: {
+    fontFamily: VisitmeFonts.regular,
+    fontSize: 13.5,
     textAlign: "center",
-    color: "#6b7280",
     lineHeight: 20,
-    fontSize: 14,
-  },
-  listContent: {
-    paddingBottom: 12,
-    gap: 12,
   },
 });

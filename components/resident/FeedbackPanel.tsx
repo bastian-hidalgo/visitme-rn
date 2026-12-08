@@ -1,31 +1,35 @@
+import { useResidentContext } from "@/components/contexts/ResidentContext";
+import {
+  AnimatedSegmentedControl,
+  SmoothReveal,
+  TactilePressable,
+} from "@/components/resident/MotionPrimitives";
+import { VisitmeFonts, VisitmePalette } from "@/constants/theme";
+import { useVisitmeTheme } from "@/hooks/use-visitme-theme";
+import { decodeBase64ToArrayBuffer } from "@/lib/base64";
+import { ensureMediaLibraryPermission } from "@/lib/image-picker-permissions";
+import { supabase } from "@/lib/supabase";
+import type { Database } from "@/types/supabase";
 import {
   BottomSheetBackdrop,
   BottomSheetModal,
   BottomSheetScrollView,
+  BottomSheetTextInput,
 } from "@gorhom/bottom-sheet";
+import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowUpRight, ImagePlus, Trash2, X } from "lucide-react-native";
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Toast from "react-native-toast-message";
-
-import { useResidentContext } from "@/components/contexts/ResidentContext";
-import { decodeBase64ToArrayBuffer } from "@/lib/base64";
-import { ensureMediaLibraryPermission } from "@/lib/image-picker-permissions";
-import { supabase } from "@/lib/supabase";
-import type { Database } from "@/types/supabase";
-
-const TYPE_OPTIONS: { label: string; value: "reclamo" | "sugerencia" }[] = [
-  { label: "Reclamo", value: "reclamo" },
-  { label: "Sugerencia", value: "sugerencia" },
-];
 
 type PickedImage = {
   uri: string;
@@ -36,16 +40,17 @@ type PickedImage = {
 };
 
 function FeedbackPanel() {
+  const theme = useVisitmeTheme();
+  const insets = useSafeAreaInsets();
   const bottomSheetRef = useRef<BottomSheetModal>(null);
-  const snapPoints = useMemo(() => ["85%"], []);
+  const snapPoints = useMemo(() => ["86%"], []);
   const { isFeedbackPanelOpen, closePanels } = useResidentContext();
 
-  const [selectedType, setSelectedType] = useState<
-    "reclamo" | "sugerencia" | null
-  >(null);
+  const [selectedType, setSelectedType] = useState<"reclamo" | "sugerencia">(
+    "sugerencia",
+  );
   const [message, setMessage] = useState("");
   const [messageError, setMessageError] = useState<string | null>(null);
-  const [typeError, setTypeError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [selectedImage, setSelectedImage] = useState<PickedImage | null>(null);
 
@@ -55,8 +60,8 @@ function FeedbackPanel() {
         {...props}
         appearsOnIndex={0}
         disappearsOnIndex={-1}
-        opacity={0.6}
-        style={{ backgroundColor: "rgba(15,23,42,0.65)" }}
+        opacity={0.62}
+        style={{ backgroundColor: "rgba(7, 18, 38, 0.72)" }}
       />
     ),
     [],
@@ -65,7 +70,6 @@ function FeedbackPanel() {
   useEffect(() => {
     const sheet = bottomSheetRef.current;
     if (!sheet) return;
-
     if (isFeedbackPanelOpen) {
       sheet.present();
     } else {
@@ -75,10 +79,9 @@ function FeedbackPanel() {
 
   useEffect(() => {
     if (!isFeedbackPanelOpen) {
-      setSelectedType(null);
+      setSelectedType("sugerencia");
       setMessage("");
       setMessageError(null);
-      setTypeError(null);
       setSelectedImage(null);
       setLoading(false);
     }
@@ -99,22 +102,15 @@ function FeedbackPanel() {
           );
         },
       });
-
-      if (!hasPermission) {
-        return;
-      }
+      if (!hasPermission) return;
 
       const result = await launchImageLibraryAsync({
         quality: 0.8,
         base64: true,
       });
-
-      if (result.canceled || result.assets.length === 0) {
-        return;
-      }
+      if (result.canceled || result.assets.length === 0) return;
 
       const [asset] = result.assets;
-
       if (asset.type && asset.type !== "image") {
         Alert.alert("Archivo inválido", "Selecciona una imagen para adjuntar.");
         return;
@@ -136,53 +132,18 @@ function FeedbackPanel() {
     }
   }, []);
 
-  const removeImage = useCallback(() => {
-    setSelectedImage(null);
-  }, []);
-
-  const validateForm = useCallback(() => {
-    let isValid = true;
-
-    if (!selectedType) {
-      setTypeError("Selecciona un tipo de mensaje");
-      isValid = false;
-    } else {
-      setTypeError(null);
-    }
-
-    const trimmedMessage = message.trim();
-    if (trimmedMessage.length < 10) {
-      setMessageError("El mensaje es muy corto (mínimo 10 caracteres)");
-      isValid = false;
-    } else if (trimmedMessage.length > 1000) {
-      setMessageError("El mensaje es muy largo (máximo 1000 caracteres)");
-      isValid = false;
-    } else {
-      setMessageError(null);
-    }
-
-    return isValid;
-  }, [message, selectedType]);
-
   const uploadImageIfNeeded = useCallback(async () => {
     if (!selectedImage?.base64) return undefined;
 
     const arrayBuffer = decodeBase64ToArrayBuffer(selectedImage.base64);
     const mimeType = selectedImage.mimeType || "image/jpeg";
-    const guessedExtensionFromFileName =
-      selectedImage.fileName?.split(".").pop()?.toLowerCase() || null;
-    const guessedExtensionFromUri = selectedImage.uri
-      .split("?")[0]
-      .split(".")
-      .pop()
-      ?.toLowerCase();
-    const rawExtension =
-      guessedExtensionFromFileName ||
-      guessedExtensionFromUri ||
+    const guessedExt =
+      selectedImage.fileName?.split(".").pop()?.toLowerCase() ||
+      selectedImage.uri.split("?")[0].split(".").pop()?.toLowerCase() ||
       mimeType.split("/").pop() ||
       "jpg";
-    const normalizedExtension = rawExtension === "jpeg" ? "jpg" : rawExtension;
-    const filePath = `feedback/${Date.now()}-${Math.round(Math.random() * 1e6)}.${normalizedExtension}`;
+    const normalizedExt = guessedExt === "jpeg" ? "jpg" : guessedExt;
+    const filePath = `feedback/${Date.now()}-${Math.round(Math.random() * 1e6)}.${normalizedExt}`;
 
     const { error: uploadError } = await supabase.storage
       .from("feedback-images")
@@ -191,38 +152,41 @@ function FeedbackPanel() {
         upsert: true,
       });
 
-    if (uploadError) {
-      throw uploadError;
-    }
-
+    if (uploadError) throw uploadError;
     return filePath;
   }, [selectedImage]);
 
   const handleSubmit = useCallback(async () => {
-    if (!validateForm() || !selectedType) return;
+    const trimmed = message.trim();
+    if (trimmed.length < 10) {
+      setMessageError("El mensaje es muy corto (mínimo 10 caracteres).");
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      return;
+    }
+    if (trimmed.length > 1000) {
+      setMessageError("El mensaje es muy largo (máximo 1000 caracteres).");
+      return;
+    }
 
+    setMessageError(null);
     setLoading(true);
-
     try {
       const imagePath = await uploadImageIfNeeded();
       type InsertFeedbackArgs =
         Database["public"]["Functions"]["insert_feedback"]["Args"];
       const payload: InsertFeedbackArgs = {
         _type: selectedType,
-        _message: message.trim(),
+        _message: trimmed,
         _image_url: imagePath,
       };
-
       const { error } = await supabase.rpc("insert_feedback", payload);
+      if (error) throw error;
 
-      if (error) {
-        throw error;
-      }
-
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       Toast.show({
         type: "success",
-        text1: "Mensaje enviado",
-        text2: "Nos contactaremos pronto.",
+        text1: "Comentario enviado",
+        text2: "Gracias por ayudarnos a mejorar tu comunidad.",
       });
       closePanels();
     } catch (error) {
@@ -231,12 +195,7 @@ function FeedbackPanel() {
     } finally {
       setLoading(false);
     }
-  }, [closePanels, message, selectedType, uploadImageIfNeeded, validateForm]);
-
-  const handleTypeSelect = useCallback((value: "reclamo" | "sugerencia") => {
-    setSelectedType(value);
-    setTypeError(null);
-  }, []);
+  }, [closePanels, message, selectedType, uploadImageIfNeeded]);
 
   return (
     <BottomSheetModal
@@ -246,250 +205,282 @@ function FeedbackPanel() {
       backdropComponent={renderBackdrop}
       enablePanDownToClose
       onDismiss={closePanels}
-      backgroundStyle={styles.sheetBackground}
-      handleIndicatorStyle={styles.handleIndicator}
+      backgroundStyle={[
+        styles.sheetBg,
+        { backgroundColor: theme.background },
+      ]}
+      handleIndicatorStyle={{
+        width: 40,
+        backgroundColor:
+          theme.mode === "dark"
+            ? "rgba(255,255,255,0.22)"
+            : "rgba(13,34,69,0.18)",
+      }}
+      keyboardBehavior="interactive"
+      keyboardBlurBehavior="restore"
     >
       <BottomSheetScrollView
-        contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: Math.max(insets.bottom + 28, 40) },
+        ]}
       >
         <View style={styles.header}>
-          <Text style={styles.headerTitle}>Enviar comentario</Text>
-          <Text style={styles.headerSubtitle}>
-            Cuéntanos qué está pasando. Tu mensaje llegará a la administración y
-            al conserje.
-          </Text>
-        </View>
-
-        <View style={styles.fieldGroup}>
-          <Text style={styles.label}>Tipo de mensaje</Text>
-          <View style={styles.typeOptions}>
-            {TYPE_OPTIONS.map((option) => {
-              const isActive = option.value === selectedType;
-              return (
-                <Pressable
-                  key={option.value}
-                  onPress={() => handleTypeSelect(option.value)}
-                  style={[
-                    styles.typeOption,
-                    isActive && styles.typeOptionActive,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.typeOptionText,
-                      isActive && styles.typeOptionTextActive,
-                    ]}
-                  >
-                    {option.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.title, { color: theme.ink }]}>
+              Enviar comentario
+            </Text>
+            <Text style={[styles.subtitle, { color: theme.muted }]}>
+              Tu mensaje llegará directo a administración y conserjería.
+            </Text>
           </View>
-          {typeError ? <Text style={styles.errorText}>{typeError}</Text> : null}
+          <Pressable
+            onPress={() => bottomSheetRef.current?.dismiss()}
+            accessibilityLabel="Cerrar"
+            hitSlop={10}
+            style={[
+              styles.closeBtn,
+              { backgroundColor: theme.card, borderColor: theme.line },
+            ]}
+          >
+            <X size={18} color={theme.ink} />
+          </Pressable>
         </View>
 
-        <View style={styles.fieldGroup}>
-          <Text style={styles.label}>Mensaje</Text>
-          <TextInput
-            value={message}
-            onChangeText={(value) => {
-              setMessage(value);
-              if (
-                messageError &&
-                value.trim().length >= 10 &&
-                value.trim().length <= 1000
-              ) {
-                setMessageError(null);
-              }
-            }}
-            placeholder="Escribe tu mensaje..."
-            placeholderTextColor="#9CA3AF"
-            multiline
-            textAlignVertical="top"
-            style={styles.textArea}
-            maxLength={1000}
+        <SmoothReveal delay={30} distance={10}>
+          <AnimatedSegmentedControl
+            value={selectedType}
+            onChange={setSelectedType}
+            options={[
+              { key: "sugerencia", label: "Sugerencia" },
+              { key: "reclamo", label: "Reclamo" },
+            ]}
           />
-          <Text style={styles.helperText}>{message.trim().length} / 1000</Text>
-          {messageError ? (
-            <Text style={styles.errorText}>{messageError}</Text>
-          ) : null}
-        </View>
+        </SmoothReveal>
 
-        <View style={styles.fieldGroup}>
-          <Text style={styles.label}>Imagen (opcional)</Text>
+        <SmoothReveal delay={75} distance={12}>
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: theme.card, borderColor: theme.line },
+            ]}
+          >
+            <Text style={[styles.label, { color: theme.ink }]}>Mensaje</Text>
+            <BottomSheetTextInput
+              value={message}
+              onChangeText={(value) => {
+                setMessage(value);
+                if (messageError && value.trim().length >= 10) {
+                  setMessageError(null);
+                }
+              }}
+              placeholder="Cuéntanos qué está pasando o qué podemos mejorar..."
+              placeholderTextColor={theme.muted}
+              multiline
+              textAlignVertical="top"
+              maxLength={1000}
+              style={[
+                styles.textArea,
+                {
+                  backgroundColor: theme.cardSubtle,
+                  borderColor: messageError
+                    ? VisitmePalette.danger
+                    : theme.line,
+                  color: theme.ink,
+                },
+              ]}
+            />
+            <View style={styles.metaRow}>
+              {messageError ? (
+                <Text style={styles.errorText}>{messageError}</Text>
+              ) : (
+                <Text style={[styles.helper, { color: theme.muted }]}>
+                  Mínimo 10 caracteres
+                </Text>
+              )}
+              <Text style={[styles.helper, { color: theme.muted }]}>
+                {message.trim().length} / 1000
+              </Text>
+            </View>
+          </View>
+        </SmoothReveal>
+
+        <SmoothReveal delay={115} distance={12}>
           {selectedImage ? (
             <View style={styles.imagePreview}>
               <Image
                 source={{ uri: selectedImage.uri }}
-                style={styles.image}
+                style={styles.previewImg}
                 contentFit="cover"
               />
-              <Pressable onPress={removeImage} style={styles.removeImageButton}>
-                <Text style={styles.removeImageText}>Eliminar</Text>
+              <Pressable
+                onPress={() => setSelectedImage(null)}
+                style={styles.removeBtn}
+              >
+                <Trash2 size={14} color="#FFFFFF" />
+                <Text style={styles.removeBtnText}>Quitar foto</Text>
               </Pressable>
             </View>
           ) : (
-            <Pressable onPress={requestImage} style={styles.imagePicker}>
-              <Text style={styles.imagePickerText}>Adjuntar imagen</Text>
-            </Pressable>
+            <TactilePressable
+              onPress={requestImage}
+              style={[
+                styles.imagePicker,
+                { backgroundColor: theme.card, borderColor: theme.line },
+              ]}
+            >
+              <ImagePlus size={18} color={theme.tint} />
+              <Text style={[styles.imagePickerText, { color: theme.ink }]}>
+                Adjuntar imagen (opcional)
+              </Text>
+            </TactilePressable>
           )}
-        </View>
+        </SmoothReveal>
 
-        <Pressable
+        <TactilePressable
           disabled={loading}
           onPress={handleSubmit}
-          style={[styles.submitButton, loading && styles.submitButtonDisabled]}
+          style={[styles.submitBtn, loading && { opacity: 0.55 }]}
         >
           {loading ? (
-            <ActivityIndicator color="#fff" />
+            <ActivityIndicator color={VisitmePalette.yellowInk} />
           ) : (
-            <Text style={styles.submitButtonText}>Enviar mensaje</Text>
+            <>
+              <Text style={styles.submitText}>Enviar mensaje</Text>
+              <ArrowUpRight
+                size={17}
+                color={VisitmePalette.yellowInk}
+                strokeWidth={2.5}
+              />
+            </>
           )}
-        </Pressable>
+        </TactilePressable>
       </BottomSheetScrollView>
     </BottomSheetModal>
   );
 }
 
-export default memo(FeedbackPanel);
-
 const styles = StyleSheet.create({
-  sheetBackground: {
-    backgroundColor: "#ffffff",
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-  },
-  handleIndicator: {
-    backgroundColor: "#e5e7eb",
+  sheetBg: {
+    borderTopLeftRadius: 32,
+    borderTopRightRadius: 32,
   },
   content: {
     paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 32,
-    gap: 24,
+    paddingTop: 8,
+    gap: 16,
   },
   header: {
-    gap: 8,
-  },
-  headerTitle: {
-    fontSize: 20,
-    fontWeight: "700",
-    color: "#111827",
-  },
-  headerSubtitle: {
-    fontSize: 14,
-    color: "#6B7280",
-    lineHeight: 20,
-  },
-  fieldGroup: {
-    gap: 8,
-  },
-  label: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#374151",
-  },
-  typeOptions: {
     flexDirection: "row",
+    alignItems: "flex-start",
     gap: 12,
   },
-  typeOption: {
-    flex: 1,
+  title: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 23,
+    letterSpacing: -0.6,
+  },
+  subtitle: {
+    fontFamily: VisitmeFonts.medium,
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 3,
+  },
+  closeBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 99,
     borderWidth: 1,
-    borderColor: "#E5E7EB",
-    borderRadius: 12,
-    paddingVertical: 12,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#F9FAFB",
   },
-  typeOptionActive: {
-    borderColor: "#6366F1",
-    backgroundColor: "#EEF2FF",
+  card: {
+    borderRadius: 24,
+    borderWidth: 1,
+    padding: 16,
+    gap: 10,
   },
-  typeOptionText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#4B5563",
-  },
-  typeOptionTextActive: {
-    color: "#4338CA",
+  label: {
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 13.5,
   },
   textArea: {
-    minHeight: 150,
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
     borderRadius: 16,
-    padding: 16,
-    fontSize: 14,
-    color: "#111827",
-    backgroundColor: "#ffffff",
+    borderWidth: 1,
+    padding: 14,
+    minHeight: 130,
+    fontFamily: VisitmeFonts.medium,
+    fontSize: 14.5,
   },
-  helperText: {
+  metaRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  helper: {
+    fontFamily: VisitmeFonts.medium,
+    fontSize: 11.5,
+  },
+  errorText: {
+    fontFamily: VisitmeFonts.bold,
     fontSize: 12,
-    color: "#9CA3AF",
-    alignSelf: "flex-end",
+    color: VisitmePalette.danger,
   },
   imagePicker: {
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
-    borderRadius: 16,
-    paddingVertical: 18,
+    flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#F9FAFB",
+    justifyContent: "center",
+    gap: 9,
+    borderRadius: 18,
+    borderWidth: 1.5,
+    borderStyle: "dashed",
+    minHeight: 54,
   },
   imagePickerText: {
+    fontFamily: VisitmeFonts.bold,
     fontSize: 14,
-    fontWeight: "600",
-    color: "#4338CA",
   },
   imagePreview: {
-    borderRadius: 16,
+    borderRadius: 22,
     overflow: "hidden",
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
+    position: "relative",
   },
-  image: {
+  previewImg: {
     width: "100%",
     height: 180,
   },
-  removeImageButton: {
-    paddingVertical: 12,
+  removeBtn: {
+    position: "absolute",
+    top: 12,
+    right: 12,
+    flexDirection: "row",
     alignItems: "center",
-    borderTopWidth: 1,
-    borderTopColor: "#E5E7EB",
-    backgroundColor: "#F9FAFB",
+    gap: 6,
+    backgroundColor: "rgba(13, 34, 69, 0.78)",
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
   },
-  removeImageText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#DC2626",
+  removeBtnText: {
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 12,
+    color: "#FFFFFF",
   },
-  submitButton: {
-    marginTop: 12,
-    backgroundColor: "#7C3AED",
-    paddingVertical: 16,
-    borderRadius: 16,
+  submitBtn: {
+    backgroundColor: VisitmePalette.yellow,
+    minHeight: 52,
+    borderRadius: 999,
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#7C3AED",
-    shadowOpacity: 0.35,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 3,
+    gap: 7,
   },
-  submitButtonDisabled: {
-    opacity: 0.7,
-  },
-  submitButtonText: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#ffffff",
-  },
-  errorText: {
-    fontSize: 12,
-    color: "#DC2626",
+  submitText: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 15,
+    color: VisitmePalette.yellowInk,
   },
 });
+
+export default memo(FeedbackPanel);

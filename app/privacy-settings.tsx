@@ -1,9 +1,27 @@
-import { useUser } from "@/providers/user-provider";
-import { deletePrivacyAccount, minimizePersonalData } from "@/lib/privacy/api";
+import {
+  SmoothReveal,
+  TactilePressable,
+} from "@/components/resident/MotionPrimitives";
+import { VisitmeFonts, VisitmePalette } from "@/constants/theme";
+import { useVisitmeTheme } from "@/hooks/use-visitme-theme";
 import { logoutUser as logoutOneSignalUser } from "@/lib/notifications/oneSignal";
+import {
+  deletePrivacyAccount,
+  minimizePersonalData,
+} from "@/lib/privacy/api";
+import { useUser } from "@/providers/user-provider";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as Haptics from "expo-haptics";
 import { Stack, useRouter } from "expo-router";
-import { ExternalLink, Minimize2, Shield, Trash2 } from "lucide-react-native";
+import { StatusBar } from "expo-status-bar";
+import {
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  Minimize2,
+  Shield,
+  Trash2,
+} from "lucide-react-native";
 import React, { useState } from "react";
 import {
   ActivityIndicator,
@@ -14,14 +32,17 @@ import {
   Text,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 export default function PrivacySettingsScreen() {
   const router = useRouter();
+  const theme = useVisitmeTheme();
+  const insets = useSafeAreaInsets();
   const { logout, setUserData } = useUser();
   const [loading, setLoading] = useState(false);
 
-  const minimize = () =>
+  const minimize = () => {
+    void Haptics.selectionAsync();
     Alert.alert(
       "Minimizar mis datos",
       "Se eliminarán datos accesorios como RUT, salud, vehículos y mascotas. Se conservará lo necesario para tu cuenta y obligaciones de la comunidad.",
@@ -55,8 +76,10 @@ export default function PrivacySettingsScreen() {
         },
       ],
     );
+  };
 
-  const removeAccount = () =>
+  const removeAccount = () => {
+    void Haptics.selectionAsync();
     Alert.alert(
       "Eliminar cuenta",
       "La eliminación es definitiva. Las reservas y cobros necesarios pueden permanecer asociados a tu departamento para los gastos comunes.",
@@ -83,91 +106,228 @@ export default function PrivacySettingsScreen() {
         },
       ],
     );
+  };
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <Stack.Screen options={{ title: "Privacidad", headerShown: true }} />
-      <ScrollView contentContainerStyle={styles.content}>
-        <View style={styles.card}>
-          <Shield size={28} color="#2563eb" />
-          <Text style={styles.title}>Tus derechos de privacidad</Text>
-          <Text style={styles.subtitle}>
-            Conforme a la Ley N° 21.719 de Chile
-          </Text>
-        </View>
-        <View style={styles.section}>
-          <Pressable style={styles.row} onPress={minimize} disabled={loading}>
-            <Minimize2 size={21} color="#d97706" />
-            <View style={styles.copy}>
-              <Text style={styles.rowTitle}>Minimizar datos personales</Text>
-              <Text style={styles.desc}>
-                Purga información accesoria conservando el acceso y los
-                registros necesarios.
-              </Text>
-            </View>
-          </Pressable>
+    <View style={[styles.root, { backgroundColor: theme.background }]}>
+      <Stack.Screen options={{ headerShown: false }} />
+      <StatusBar style="light" translucent />
+
+      {/* Deep Navy Hero */}
+      <View style={[styles.hero, { paddingTop: insets.top + 12 }]}>
+        <View style={styles.heroTop}>
           <Pressable
-            style={[styles.row, styles.last]}
-            onPress={removeAccount}
-            disabled={loading}
+            onPress={() => router.back()}
+            accessibilityLabel="Volver"
+            hitSlop={10}
+            style={styles.heroBack}
           >
-            <Trash2 size={21} color="#dc2626" />
-            <View style={styles.copy}>
-              <Text style={[styles.rowTitle, styles.danger]}>
-                Eliminar cuenta de Visitme
-              </Text>
-              <Text style={styles.desc}>
-                Baja definitiva, desvinculación de push y anonimización de tu
-                perfil.
-              </Text>
-            </View>
+            <ChevronLeft size={20} color="#FFFFFF" />
           </Pressable>
+          <View style={styles.lawBadge}>
+            <Shield size={13} color={VisitmePalette.yellow} />
+            <Text style={styles.lawBadgeText}>Ley N° 21.719</Text>
+          </View>
         </View>
-        {loading && <ActivityIndicator color="#2563eb" style={styles.loader} />}
-        <Pressable
-          style={styles.policy}
-          onPress={() => router.push("/privacy-policy" as any)}
-        >
-          <Text style={styles.policyText}>Ver Política de Privacidad</Text>
-          <ExternalLink size={17} color="#2563eb" />
-        </Pressable>
+        <Text style={styles.heroTitle}>Privacidad y derechos</Text>
+        <Text style={styles.heroSub}>
+          Controla qué información conservamos y cómo se procesa en tu comunidad.
+        </Text>
+      </View>
+
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: Math.max(insets.bottom + 28, 40) },
+        ]}
+      >
+        <SmoothReveal delay={40} distance={12}>
+          <View
+            style={[
+              styles.cardGroup,
+              { backgroundColor: theme.card, borderColor: theme.line },
+            ]}
+          >
+            <TactilePressable
+              onPress={minimize}
+              disabled={loading}
+              style={[
+                styles.row,
+                {
+                  borderBottomWidth: StyleSheet.hairlineWidth,
+                  borderBottomColor: theme.line,
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.iconBox,
+                  { backgroundColor: "rgba(250, 209, 46, 0.22)" },
+                ]}
+              >
+                <Minimize2 size={19} color="#B45309" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.rowTitle, { color: theme.ink }]}>
+                  Minimizar datos personales
+                </Text>
+                <Text style={[styles.rowDesc, { color: theme.muted }]}>
+                  Purga información accesoria conservando el acceso y registros
+                  necesarios.
+                </Text>
+              </View>
+              <ChevronRight size={17} color={theme.muted} />
+            </TactilePressable>
+
+            <TactilePressable
+              onPress={removeAccount}
+              disabled={loading}
+              style={styles.row}
+            >
+              <View
+                style={[
+                  styles.iconBox,
+                  { backgroundColor: "rgba(220, 38, 38, 0.12)" },
+                ]}
+              >
+                <Trash2 size={19} color={VisitmePalette.danger} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={[styles.rowTitle, { color: VisitmePalette.danger }]}
+                >
+                  Eliminar cuenta de Visitme
+                </Text>
+                <Text style={[styles.rowDesc, { color: theme.muted }]}>
+                  Baja definitiva, desvinculación de notificaciones y
+                  anonimización.
+                </Text>
+              </View>
+              <ChevronRight size={17} color={theme.muted} />
+            </TactilePressable>
+          </View>
+        </SmoothReveal>
+
+        {loading && (
+          <ActivityIndicator
+            color={theme.tint}
+            style={{ marginVertical: 10 }}
+          />
+        )}
+
+        <SmoothReveal delay={95} distance={10}>
+          <TactilePressable
+            onPress={() => router.push("/privacy-policy" as never)}
+            style={[
+              styles.policyCard,
+              { backgroundColor: theme.card, borderColor: theme.line },
+            ]}
+          >
+            <Text style={[styles.policyText, { color: theme.tint }]}>
+              Ver Política de Privacidad
+            </Text>
+            <ExternalLink size={16} color={theme.tint} />
+          </TactilePressable>
+        </SmoothReveal>
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 }
+
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: "#f8fafc" },
-  content: { padding: 16 },
-  card: {
-    alignItems: "center",
-    backgroundColor: "#fff",
-    borderRadius: 14,
-    marginBottom: 16,
-    padding: 22,
+  root: { flex: 1 },
+  hero: {
+    backgroundColor: VisitmePalette.navy,
+    paddingHorizontal: 20,
+    paddingBottom: 24,
+    borderBottomLeftRadius: 30,
+    borderBottomRightRadius: 30,
   },
-  title: { color: "#1e293b", fontSize: 18, fontWeight: "800", marginTop: 9 },
-  subtitle: { color: "#64748b", fontSize: 13, marginTop: 4 },
-  section: { backgroundColor: "#fff", borderRadius: 14, paddingHorizontal: 16 },
-  row: {
-    alignItems: "center",
-    borderBottomColor: "#e2e8f0",
-    borderBottomWidth: 1,
+  heroTop: {
     flexDirection: "row",
-    gap: 12,
-    paddingVertical: 18,
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 14,
   },
-  last: { borderBottomWidth: 0 },
-  copy: { flex: 1 },
-  rowTitle: { color: "#1e293b", fontSize: 15, fontWeight: "700" },
-  danger: { color: "#dc2626" },
-  desc: { color: "#64748b", fontSize: 13, lineHeight: 19, marginTop: 4 },
-  loader: { margin: 18 },
-  policy: {
+  heroBack: {
+    width: 38,
+    height: 38,
+    borderRadius: 99,
+    backgroundColor: "rgba(255,255,255,0.12)",
     alignItems: "center",
-    flexDirection: "row",
-    gap: 7,
     justifyContent: "center",
-    padding: 18,
   },
-  policyText: { color: "#2563eb", fontWeight: "700" },
+  lawBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "rgba(255,255,255,0.12)",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  lawBadgeText: {
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 12,
+    color: "#FFFFFF",
+  },
+  heroTitle: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 28,
+    letterSpacing: -0.7,
+    color: "#FFFFFF",
+  },
+  heroSub: {
+    fontFamily: VisitmeFonts.medium,
+    fontSize: 13.5,
+    color: "#93B2E1",
+    marginTop: 4,
+    lineHeight: 19,
+  },
+  content: {
+    padding: 18,
+    gap: 16,
+  },
+  cardGroup: {
+    borderRadius: 24,
+    borderWidth: 1,
+    overflow: "hidden",
+  },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 13,
+    padding: 16,
+  },
+  iconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  rowTitle: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 15,
+  },
+  rowDesc: {
+    fontFamily: VisitmeFonts.regular,
+    fontSize: 12.5,
+    lineHeight: 18,
+    marginTop: 3,
+  },
+  policyCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderRadius: 18,
+    borderWidth: 1,
+    minHeight: 52,
+  },
+  policyText: {
+    fontFamily: VisitmeFonts.extrabold,
+    fontSize: 14,
+  },
 });
