@@ -12,6 +12,10 @@ import getUrlImageFromStorage from "@/lib/getUrlImageFromStorage";
 import { fromServerDate, now } from "@/lib/time";
 import { type ReservationWithWeather } from "@/lib/useWeatherForReservations";
 import {
+  formatTimeRange,
+  STUDY_THERAPY_CODE,
+} from "@/utils/commonSpaceSchedule";
+import {
   BottomSheetBackdrop,
   BottomSheetFooter,
   BottomSheetModal,
@@ -204,12 +208,18 @@ export const ReservationDetailSheet = forwardRef<
 
     const timeRange =
       (reservation as any).start_time && (reservation as any).end_time
-        ? `${String((reservation as any).start_time).slice(0, 5)} – ${String((reservation as any).end_time).slice(0, 5)}`
+        ? formatTimeRange(
+            String((reservation as any).start_time),
+            String((reservation as any).end_time),
+          )
         : reservation.block === "morning"
-          ? "08:00 – 14:00"
+          ? "Mañana · 08:00 – 14:00"
           : reservation.block === "afternoon"
-            ? "15:00 – 21:00"
+            ? "Tarde · 15:00 – 21:00"
             : "Todo el día";
+
+    const isStudyTherapy =
+      (reservation as any).booking_type_code === STUDY_THERAPY_CODE;
 
     const weatherIcon = (() => {
       switch (reservation.weather) {
@@ -449,7 +459,26 @@ export const ReservationDetailSheet = forwardRef<
                 </Text>
               </View>
 
-              {isGraceUse && (
+              {isStudyTherapy && (
+                <View
+                  style={[
+                    styles.gracePill,
+                    { backgroundColor: "#d1fae5" },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.graceDot,
+                      { backgroundColor: "#065f46" },
+                    ]}
+                  />
+                  <Text style={[styles.graceText, { color: "#065f46" }]}>
+                    Estudio o terapia · Gratis
+                  </Text>
+                </View>
+              )}
+
+              {isGraceUse && !isStudyTherapy && (
                 <View
                   style={[
                     styles.gracePill,

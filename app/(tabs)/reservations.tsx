@@ -16,6 +16,10 @@ import { useVisitmeTheme } from "@/hooks/use-visitme-theme";
 import { supabase } from "@/lib/supabase";
 import { format, fromServerDate, now } from "@/lib/time";
 import type { Reservation } from "@/types/reservation";
+import {
+  formatTimeRange,
+  STUDY_THERAPY_CODE,
+} from "@/utils/commonSpaceSchedule";
 import { BottomSheetModal } from "@gorhom/bottom-sheet";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
@@ -128,7 +132,7 @@ export default function ReservationsTabScreen() {
 
   const formatSlot = (item: Reservation) => {
     if (item.start_time && item.end_time) {
-      return `${item.start_time.slice(0, 5)} – ${item.end_time.slice(0, 5)}`;
+      return formatTimeRange(item.start_time, item.end_time);
     }
     if (item.block === "morning") return "Mañana · 08:00 – 14:00";
     if (item.block === "afternoon") return "Tarde · 15:00 – 21:00";
@@ -342,6 +346,13 @@ export default function ReservationsTabScreen() {
                     <Text style={[styles.rowSub, { color: theme.muted }]}>
                       {dateText} · {formatSlot(item)}
                     </Text>
+                    {item.booking_type_code === STUDY_THERAPY_CODE ? (
+                      <View style={styles.studyTherapyBadge}>
+                        <Text style={styles.studyTherapyBadgeText}>
+                          Estudio o terapia · Gratis
+                        </Text>
+                      </View>
+                    ) : null}
                   </View>
                   <View
                     pointerEvents="none"
@@ -480,6 +491,19 @@ const styles = StyleSheet.create({
     fontFamily: VisitmeFonts.medium,
     fontSize: 12.5,
     marginTop: 2,
+  },
+  studyTherapyBadge: {
+    alignSelf: "flex-start",
+    marginTop: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: "#d1fae5",
+  },
+  studyTherapyBadgeText: {
+    fontFamily: VisitmeFonts.bold,
+    fontSize: 11,
+    color: "#065f46",
   },
   badge: {
     borderRadius: 999,

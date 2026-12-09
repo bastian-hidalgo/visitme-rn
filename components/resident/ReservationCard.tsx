@@ -17,6 +17,7 @@ import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { fromServerDate } from "@/lib/time";
 import { formatReservationSchedule } from "@/lib/reservationSchedule";
 import type { ReservationWithWeather } from "@/lib/useWeatherForReservations";
+import { STUDY_THERAPY_CODE } from "@/utils/commonSpaceSchedule";
 
 export interface ReservationCardProps {
   data: ReservationWithWeather;
@@ -101,8 +102,17 @@ export default function ReservationCard({
           style={styles.overlay}
         />
 
-        {/* Status Icon - Top Right */}
+        {/* Status Icon & Booking Type Badge - Top */}
         <View style={styles.header}>
+          {data.booking_type_code === STUDY_THERAPY_CODE ? (
+            <View style={styles.studyTherapyPill}>
+              <Text style={styles.studyTherapyPillText}>
+                Estudio o terapia · Gratis
+              </Text>
+            </View>
+          ) : (
+            <View />
+          )}
           <View
             style={[
               styles.statusCircle,
@@ -161,7 +171,22 @@ const styles = StyleSheet.create({
   },
   header: {
     padding: 16,
-    alignItems: "flex-end",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  studyTherapyPill: {
+    backgroundColor: "rgba(209, 250, 229, 0.94)",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    flexShrink: 1,
+  },
+  studyTherapyPillText: {
+    color: "#065f46",
+    fontSize: 11,
+    fontWeight: "700",
   },
   statusCircle: {
     width: 36,

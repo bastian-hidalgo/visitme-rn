@@ -1,17 +1,38 @@
 import { useResidentContext } from "@/components/contexts/ResidentContext";
+import {
+  createReservation,
+  fetchReservationEligibility,
+  ReservationApiError,
+  type BookingTypeCode,
+  type ReservationEligibilityResponse,
+  type SpaceBookingType,
+} from "@/lib/api/reservations";
 import { useStepperize } from "@/lib/stepperize";
 import { supabase } from "@/lib/supabase";
 import { useUser } from "@/providers/user-provider";
+import {
+  calculateDurationHoursFromTimes,
+  formatAllowedDays,
+  formatTimeRange,
+  getDowFromDateStr,
+  getSectionsForDate,
+  isOvernight,
+  normalizeDays,
+  rangesOverlapSameDay,
+  STUDY_THERAPY_CODE,
+} from "@/utils/commonSpaceSchedule";
 
 import dayjs from "dayjs";
 import "dayjs/locale/es";
 import { LinearGradient } from "expo-linear-gradient";
 import {
+  AlertCircle,
   Banknote,
   Check,
   ChevronLeft,
   Clock,
   MapPin,
+  Sparkles,
   Timer,
   Users,
 } from "lucide-react-native";
@@ -72,7 +93,17 @@ type TimeSection = {
   name: string;
   start_time: string;
   end_time: string;
+  days_of_week?: number[] | null;
+  is_active?: boolean;
   sort_order: number;
+};
+
+type OccupancySlot = {
+  date: string | null;
+  block: "morning" | "afternoon" | null;
+  time_section_id: string | null;
+  start_time?: string | null;
+  end_time?: string | null;
 };
 
 type DayAvailability = {
@@ -85,7 +116,9 @@ type DayAvailability = {
   legacyPmTaken: boolean;
   takenSectionIds: string[];
   takenTimeRanges: string[];
-  status: "available" | "partial" | "full";
+  occupancySlots: OccupancySlot[];
+  daySectionsCount: number;
+  status: "available" | "partial" | "full" | "unavailable";
 };
 
 type ReservationWizardProps = {
@@ -143,6 +176,7 @@ const STATUS_COLORS: Record<
   available: { background: "rgba(24, 73, 178, 0.12)", text: "#1849B2", label: "Disponible" },
   partial: { background: "#fef3c7", text: "#92400e", label: "Parcial" },
   full: { background: "#fee2e2", text: "#b91c1c", label: "Sin cupos" },
+  unavailable: { background: "#f3f4f6", text: "#6b7280", label: "Sin horario" },
 };
 
 const PLACEHOLDER_IMAGE =
@@ -167,15 +201,32 @@ function getBlockForSection(section: TimeSection): "morning" | "afternoon" {
   return Number(section.start_time.slice(0, 2)) < 12 ? "morning" : "afternoon";
 }
 
-function getSectionDurationHours(section: TimeSection) {
-  const toMinutes = (value: string) => {
-    const [hours, minutes] = value.split(":").map(Number);
-    return hours * 60 + minutes;
-  };
-  let end = toMinutes(section.end_time);
-  const start = toMinutes(section.start_time);
-  if (end <= start) end += 24 * 60;
-  return (end - start) / 60;
+function isSectionTakenOnDay(
+  section: TimeSection,
+  slots: OccupancySlot[],
+): boolean {
+  const sectionBlock = getBlockForSection(section);
+  return slots.some((slot) => {
+    if (slot.time_section_id && slot.time_section_id === section.id) {
+      return true;
+    }
+    if (
+      slot.start_time &&
+      slot.end_time &&
+      rangesOverlapSameDay(
+        section.start_time,
+        section.end_time,
+        slot.start_time,
+        slot.end_time,
+      )
+    ) {
+      return true;
+    }
+    if (!slot.time_section_id && !slot.start_time && slot.block === sectionBlock) {
+      return true;
+    }
+    return false;
+  });
 }
 
 export default function ReservationWizard({ onExit }: ReservationWizardProps) {
@@ -213,10 +264,17 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
   const [costInfo, setCostInfo] = useState<{
     cost: number;
     isGrace: boolean;
+    isStudyTherapy?: boolean;
   } | null>(null);
   const [communityGraceDays, setCommunityGraceDays] = useState<number>(0);
   const [monthReservationsCount, setMonthReservationsCount] =
     useState<number>(0);
+  const [studyTherapyType, setStudyTherapyType] =
+    useState<SpaceBookingType | null>(null);
+  const [bookingTypeCode, setBookingTypeCode] =
+    useState<BookingTypeCode>("event");
+  const [eligibility, setEligibility] =
+    useState<ReservationEligibilityResponse | null>(null);
 
   const stepper = useStepperize<StepId>({
     steps: STEP_DEFINITIONS,
@@ -234,6 +292,28 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
     [selectedSpaceId, spaces],
   );
 
+  const showStudyTherapySelector = Boolean(
+    selectedSpace &&
+      !selectedSpace.is_free_by_default &&
+      studyTherapyType?.is_active,
+  );
+  const isStudyTherapySelected = Boolean(
+    showStudyTherapySelector && bookingTypeCode === STUDY_THERAPY_CODE,
+  );
+  const isStudyTherapyAllowedForSelectedDate = useMemo(() => {
+    if (!isStudyTherapySelected || !selectedDate || !studyTherapyType) {
+      return true;
+    }
+    return normalizeDays(studyTherapyType.allowed_days).includes(
+      getDowFromDateStr(selectedDate),
+    );
+  }, [isStudyTherapySelected, selectedDate, studyTherapyType]);
+
+  const isStudyTherapyQuotaExceeded = Boolean(
+    isStudyTherapySelected && eligibility?.bookingTypeQuota?.isQuotaExceeded,
+  );
+  const isCooldownBlocked = Boolean(eligibility?.cooldown?.isBlocked);
+
   useEffect(() => {
     if (!selectedSpace) {
       setCostInfo(null);
@@ -241,10 +321,24 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
       return;
     }
 
-    // 💰 Lógica de Costo y Gracia
+    if (isStudyTherapySelected) {
+      setCostInfo({ cost: 0, isGrace: false, isStudyTherapy: true });
+      return;
+    }
+
+    if (eligibility?.pricing) {
+      setCostInfo({
+        cost: eligibility.pricing.costApplied,
+        isGrace: eligibility.pricing.isGraceUse,
+        isStudyTherapy: false,
+      });
+      return;
+    }
+
+    // 💰 Lógica de Costo y Gracia (fallback local)
     const price = selectedSpace.event_price || 0;
     if (selectedSpace.is_free_by_default || price === 0) {
-      setCostInfo({ cost: 0, isGrace: false });
+      setCostInfo({ cost: 0, isGrace: false, isStudyTherapy: false });
     } else {
       const threshold =
         selectedSpace.grace_days_threshold ?? communityGraceDays;
@@ -252,6 +346,7 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
       setCostInfo({
         cost: isGraceAvailable ? 0 : price,
         isGrace: isGraceAvailable,
+        isStudyTherapy: false,
       });
     }
   }, [
@@ -261,6 +356,8 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
     monthReservationsCount,
     blockingDays,
     communityGraceDays,
+    isStudyTherapySelected,
+    eligibility,
   ]);
   const selectedDayInfo = useMemo(
     () => availability.find((day) => day.iso === selectedDate) ?? null,
@@ -320,6 +417,9 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
   const resetAfterSpaceChange = useCallback(() => {
     setAvailability([]);
     setTimeSections([]);
+    setStudyTherapyType(null);
+    setBookingTypeCode("event");
+    setEligibility(null);
     setAvailabilityError(null);
     setSelectedDate(null);
     setSelectedBlock(null);
@@ -349,7 +449,7 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
   }, [success, playNotificationSound]);
 
   const loadAvailability = useCallback(
-    async (spaceId: string) => {
+    async (spaceId: string, isFreeByDefault?: boolean | null) => {
       if (!communityId) return;
       setAvailabilityLoading(true);
       setAvailabilityError(null);
@@ -361,51 +461,50 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
         // RPC devuelve solo los datos de ocupación y valida que el residente
         // pertenezca a la comunidad; el SELECT directo está limitado por RLS
         // a las reservas de su propio departamento.
-        const { data: occupancyData, error } = await supabase.rpc(
-          "get_common_space_reservation_availability",
-          {
-            p_common_space_id: spaceId,
-            p_community_id: communityId,
-            p_from_date: start.format("YYYY-MM-DD"),
-            p_to_date: end.format("YYYY-MM-DD"),
-          },
-        );
-        if (error) throw error;
+        const [occupancyResponse, sectionsResponse, studyTherapyResponse] =
+          await Promise.all([
+            supabase.rpc("get_common_space_reservation_availability", {
+              p_common_space_id: spaceId,
+              p_community_id: communityId,
+              p_from_date: start.format("YYYY-MM-DD"),
+              p_to_date: end.format("YYYY-MM-DD"),
+            }),
+            supabase
+              .from("common_space_time_sections")
+              .select(
+                "id, common_space_id, name, start_time, end_time, days_of_week, is_active, sort_order" as any,
+              )
+              .eq("common_space_id", spaceId)
+              .eq("is_active", true)
+              .order("sort_order", { ascending: true }),
+            !isFreeByDefault
+              ? supabase
+                  .from("common_space_booking_types" as any)
+                  .select(
+                    "id, common_space_id, code, name, description, price, is_active, allowed_days, max_monthly_per_dept, applies_cooldown",
+                  )
+                  .eq("common_space_id", spaceId)
+                  .eq("code", STUDY_THERAPY_CODE)
+                  .eq("is_active", true)
+                  .maybeSingle()
+              : Promise.resolve({ data: null, error: null }),
+          ]);
 
-        const sectionsResponse = await supabase
-          .from("common_space_time_sections")
-          .select("id, common_space_id, name, start_time, end_time, sort_order")
-          .eq("common_space_id", spaceId)
-          .order("sort_order", { ascending: true });
+        if (occupancyResponse.error) throw occupancyResponse.error;
         if (sectionsResponse.error) throw sectionsResponse.error;
-        const sections = (sectionsResponse.data ?? []) as TimeSection[];
+
+        const sections = ((sectionsResponse.data ?? []) as unknown as TimeSection[]).filter(
+          (s) => s.is_active !== false,
+        );
         setTimeSections(sections);
-        console.log(
-          "[ReservationWizard] Horarios configurados para el espacio",
-          {
-            spaceId,
-            count: sections.length,
-            sections,
-          },
+        setStudyTherapyType(
+          !isFreeByDefault && !studyTherapyResponse.error
+            ? ((studyTherapyResponse.data as unknown as SpaceBookingType | null) ??
+                null)
+            : null,
         );
 
-        type OccupancyRow = {
-          date: string | null;
-          block: "morning" | "afternoon" | null;
-          time_section_id: string | null;
-          start_time?: string | null;
-          end_time?: string | null;
-        };
-        const occupancyRows = (occupancyData ?? []) as OccupancyRow[];
-
-        console.log("[ReservationWizard] Disponibilidad RPC", {
-          spaceId,
-          communityId,
-          from: start.format("YYYY-MM-DD"),
-          to: end.format("YYYY-MM-DD"),
-          count: occupancyRows.length,
-          rows: occupancyRows.slice(0, 10),
-        });
+        const occupancyRows = (occupancyResponse.data ?? []) as OccupancySlot[];
 
         const grouped = occupancyRows.reduce<
           Record<
@@ -418,6 +517,7 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
               takenCount: number;
               takenSectionIds: string[];
               takenTimeRanges: string[];
+              slots: OccupancySlot[];
             }
           >
         >((acc, item) => {
@@ -431,6 +531,7 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
             takenCount: 0,
             takenSectionIds: [],
             takenTimeRanges: [],
+            slots: [],
           };
           if (item.block === "morning") {
             existing.amTaken = true;
@@ -441,18 +542,20 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
             if (!item.time_section_id) existing.legacyPmTaken = true;
           }
           existing.takenCount += 1;
+          existing.slots.push(item);
           if (item.time_section_id) {
             existing.takenSectionIds.push(item.time_section_id);
           }
           if (item.start_time && item.end_time) {
             existing.takenTimeRanges.push(
-              `${item.start_time.slice(0, 5)} - ${item.end_time.slice(0, 5)}`,
+              formatTimeRange(item.start_time, item.end_time),
             );
           }
           acc[dateKey] = existing;
           return acc;
         }, {});
 
+        const hasConfiguredSections = sections.length > 0;
         const days: DayAvailability[] = Array.from({ length: 30 }).map(
           (_, index) => {
             const day = start.add(index, "day");
@@ -465,16 +568,38 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
               takenCount: 0,
               takenSectionIds: [],
               takenTimeRanges: [],
+              slots: [],
             };
-            const hasConfiguredSections = sections.length > 0;
-            const isFull =
-              hasConfiguredSections && info.takenCount >= sections.length;
-            const status: DayAvailability["status"] =
-              isFull || (!hasConfiguredSections && info.amTaken && info.pmTaken)
-                ? "full"
-                : info.takenCount > 0 || info.amTaken || info.pmTaken
-                  ? "partial"
-                  : "available";
+
+            const daySections = hasConfiguredSections
+              ? getSectionsForDate(sections, iso)
+              : [];
+
+            let status: DayAvailability["status"];
+            if (hasConfiguredSections) {
+              if (daySections.length === 0) {
+                status = "unavailable";
+              } else {
+                const takenSectionsCount = daySections.filter((section) =>
+                  isSectionTakenOnDay(section, info.slots),
+                ).length;
+                if (takenSectionsCount >= daySections.length) {
+                  status = "full";
+                } else if (takenSectionsCount > 0) {
+                  status = "partial";
+                } else {
+                  status = "available";
+                }
+              }
+            } else {
+              status =
+                info.amTaken && info.pmTaken
+                  ? "full"
+                  : info.amTaken || info.pmTaken
+                    ? "partial"
+                    : "available";
+            }
+
             return {
               iso,
               weekday: day.format("ddd").replace(".", ""),
@@ -485,6 +610,8 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
               legacyPmTaken: info.legacyPmTaken,
               takenSectionIds: info.takenSectionIds ?? [],
               takenTimeRanges: info.takenTimeRanges ?? [],
+              occupancySlots: info.slots,
+              daySectionsCount: daySections.length,
               status,
             };
           },
@@ -737,7 +864,8 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
 
       if (!cancelled) {
         setMonthReservationsCount(count || 0);
-        loadAvailability(selectedSpaceId);
+        const currentSpace = spaces.find((s) => s.id === selectedSpaceId);
+        loadAvailability(selectedSpaceId, currentSpace?.is_free_by_default);
       }
     };
 
@@ -749,9 +877,51 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
     communityId,
     userId,
     selectedSpaceId,
+    spaces,
     loadAvailability,
     resetAfterSpaceChange,
   ]);
+
+  useEffect(() => {
+    if (!selectedSpaceId || !selectedDepartmentId) {
+      setEligibility(null);
+      return;
+    }
+
+    let cancelled = false;
+    const loadEligibility = async () => {
+      try {
+        const data = await fetchReservationEligibility({
+          spaceId: selectedSpaceId,
+          departmentId: selectedDepartmentId,
+          bookingTypeCode,
+          date: selectedDate,
+        });
+        if (cancelled) return;
+        setEligibility(data);
+        if (!data.space?.is_free_by_default) {
+          const st = (data.bookingTypes || []).find(
+            (bt) => bt.code === STUDY_THERAPY_CODE && bt.is_active,
+          );
+          if (st) {
+            setStudyTherapyType(st);
+          }
+        } else {
+          setStudyTherapyType(null);
+          if (bookingTypeCode === STUDY_THERAPY_CODE) {
+            setBookingTypeCode("event");
+          }
+        }
+      } catch (err) {
+        console.warn("[ReservationWizard] No se pudo consultar eligibility:", err);
+      }
+    };
+
+    loadEligibility();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSpaceId, selectedDepartmentId, bookingTypeCode, selectedDate]);
 
   useEffect(() => {
     if (
@@ -845,6 +1015,13 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
   );
 
   const handleSelectDay = (day: DayAvailability) => {
+    if (day.status === "unavailable") {
+      Toast.show({
+        type: "info",
+        text1: "Sin horarios configurados para este día",
+      });
+      return;
+    }
     if (day.status === "full") {
       Toast.show({
         type: "info",
@@ -873,19 +1050,30 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
     [selectedTimeSectionId, timeSections],
   );
 
+  const dayTimeSections = useMemo(
+    () => (selectedDate ? getSectionsForDate(timeSections, selectedDate) : []),
+    [selectedDate, timeSections],
+  );
+
   const scheduleOptions = useMemo(
     () =>
       timeSections.length > 0
-        ? timeSections.map((section) => ({
+        ? dayTimeSections.map((section) => ({
             id: section.id,
             title: section.name,
-            range: `${formatTime(section.start_time)} - ${formatTime(section.end_time)}`,
+            range: formatTimeRange(section.start_time, section.end_time),
             description: "Horario configurado por tu comunidad.",
             block: getBlockForSection(section),
             gradient: ["#0D2245", "#1849B2"] as const,
+            section,
+            isOvernightSlot: isOvernight(section.start_time, section.end_time),
           }))
-        : BLOCKS,
-    [timeSections],
+        : BLOCKS.map((block) => ({
+            ...block,
+            section: null as TimeSection | null,
+            isOvernightSlot: false,
+          })),
+    [dayTimeSections, timeSections.length],
   );
 
   const handleConfirmReservation = async () => {
@@ -898,70 +1086,69 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
       !userId
     )
       return;
+
+    if (isStudyTherapySelected && !isStudyTherapyAllowedForSelectedDate) {
+      Toast.show({
+        type: "error",
+        text1: "Modalidad no permitida este día",
+        text2: `Estudio o terapia solo está disponible: ${formatAllowedDays(studyTherapyType?.allowed_days)}`,
+      });
+      return;
+    }
+
+    if (isStudyTherapyQuotaExceeded) {
+      Toast.show({
+        type: "error",
+        text1: "Tope mensual alcanzado",
+        text2: "Ya utilizaste todas tus reservas de Estudio o terapia este mes.",
+      });
+      return;
+    }
+
     setSubmitting(true);
 
     try {
-      let existingQuery = supabase
-        .from("common_space_reservations")
-        .select("id")
-        .eq("common_space_id", selectedSpace.id)
-        .eq("community_id", communityId)
-        .eq("date", selectedDate);
-
-      if (selectedTimeSectionId) {
-        existingQuery = existingQuery.eq(
-          "time_section_id",
-          selectedTimeSectionId,
-        );
-      } else {
-        existingQuery = existingQuery.eq("block", selectedBlock);
-      }
-
-      const { data: existing, error: checkError } = await existingQuery
-        .not("status", "eq", "cancelado")
-        .limit(1)
-        .maybeSingle();
-
-      if (checkError) throw checkError;
-
-      if (existing) {
-        Toast.show({ type: "error", text1: "Este bloque ya está reservado" });
-        setSubmitting(false);
-        return;
-      }
-
-      const { error } = await supabase
-        .from("common_space_reservations")
-        .insert({
-          reserved_by: userId,
-          department_id: selectedDepartment.id,
-          community_id: communityId,
-          common_space_id: selectedSpace.id,
-          date: selectedDate,
-          block: selectedBlock,
-          time_section_id: selectedTimeSectionId,
-          start_time: selectedTimeSection?.start_time ?? null,
-          end_time: selectedTimeSection?.end_time ?? null,
-          duration_hours: selectedTimeSection
-            ? getSectionDurationHours(selectedTimeSection)
-            : selectedSpace.time_block_hours || 1,
-          created_at: new Date().toISOString(),
-          status: "agendado",
-          cost_applied: costInfo?.cost || 0,
-          is_grace_use: costInfo?.isGrace || false,
-        } as any);
-
-      if (error) throw error;
+      await createReservation({
+        department_id: selectedDepartment.id,
+        community_id: communityId,
+        common_space_id: selectedSpace.id,
+        date: selectedDate,
+        time_section_id: selectedTimeSectionId,
+        block: selectedTimeSectionId ? null : selectedBlock,
+        duration_hours: selectedTimeSection
+          ? calculateDurationHoursFromTimes(
+              selectedTimeSection.start_time,
+              selectedTimeSection.end_time,
+            )
+          : selectedSpace.time_block_hours || 1,
+        booking_type_code: isStudyTherapySelected ? STUDY_THERAPY_CODE : "event",
+      });
 
       Toast.show({ type: "success", text1: "Reserva creada con éxito" });
       await fetchReservations();
       setSuccess(true);
     } catch (error) {
       console.error("Error al confirmar la reserva", error);
-      Toast.show({
-        type: "error",
-        text1: "Ocurrió un problema al crear la reserva",
-      });
+      if (error instanceof ReservationApiError) {
+        const title =
+          error.status === 409
+            ? "Horario no disponible"
+            : error.status === 403
+              ? "Reserva restringida"
+              : error.status === 400
+                ? "Revisa tu selección"
+                : "No se pudo crear la reserva";
+        Toast.show({
+          type: "error",
+          text1: title,
+          text2: error.message,
+        });
+      } else {
+        Toast.show({
+          type: "error",
+          text1: "Ocurrió un problema al crear la reserva",
+        });
+      }
     } finally {
       setSubmitting(false);
     }
@@ -1002,7 +1189,7 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
 
   if (success) {
     const blockLabel = selectedTimeSection
-      ? `${selectedTimeSection.name} (${formatTime(selectedTimeSection.start_time)} - ${formatTime(selectedTimeSection.end_time)})`
+      ? `${selectedTimeSection.name} (${formatTimeRange(selectedTimeSection.start_time, selectedTimeSection.end_time)})`
       : getBlockLabel(selectedBlock);
     const formattedDate = selectedDayInfo
       ? formatLongDate(selectedDayInfo.iso)
@@ -1145,7 +1332,7 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
             animate={{ opacity: 1, scale: 1, translateY: 0 }}
             style={[
               styles.costBadgeBanner,
-              costInfo.isGrace
+              costInfo.isStudyTherapy || costInfo.isGrace
                 ? styles.costBadgeBannerGrace
                 : styles.costBadgeBannerPaid,
             ]}
@@ -1153,30 +1340,42 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
             <View
               style={[
                 styles.costBadgeIcon,
-                costInfo.isGrace
+                costInfo.isStudyTherapy || costInfo.isGrace
                   ? styles.costBadgeIconGrace
                   : styles.costBadgeIconPaid,
               ]}
             >
-              <Banknote size={20} color="#fff" />
+              {costInfo.isStudyTherapy ? (
+                <Sparkles size={20} color="#fff" />
+              ) : (
+                <Banknote size={20} color="#fff" />
+              )}
             </View>
             <View style={styles.costBadgeTextContent}>
               <Text
                 style={[
                   styles.costBadgeLabel,
-                  costInfo.isGrace
+                  costInfo.isStudyTherapy || costInfo.isGrace
                     ? styles.costBadgeLabelGrace
                     : styles.costBadgeLabelPaid,
                 ]}
               >
-                {costInfo.isGrace
-                  ? "¡Día de gracia disponible!"
-                  : `Costo de reserva: $${Math.round(costInfo.cost).toLocaleString("es-CL")}`}
+                {costInfo.isStudyTherapy
+                  ? "Gratis (Estudio o terapia)"
+                  : costInfo.isGrace
+                    ? "¡Día de gracia disponible!"
+                    : costInfo.cost === 0
+                      ? "Sin costo adicional"
+                      : `Costo de reserva: $${Math.round(costInfo.cost).toLocaleString("es-CL")}`}
               </Text>
               <Text style={styles.costBadgeDescription}>
-                {costInfo.isGrace
-                  ? "Esta reserva no tendrá costo adicional para ti."
-                  : "El monto se cargará a tu cuenta de gastos comunes."}
+                {costInfo.isStudyTherapy
+                  ? "Modalidad gratuita · No descuenta días de gracia de eventos."
+                  : costInfo.isGrace
+                    ? "Esta reserva no tendrá costo adicional para ti."
+                    : costInfo.cost === 0
+                      ? "Este espacio es gratuito por defecto."
+                      : "El monto se cargará a tu cuenta de gastos comunes."}
               </Text>
             </View>
           </MotiView>
@@ -1418,16 +1617,23 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
                 scrollEnabled={false}
                 renderItem={({ item }) => {
                   const isSelected = selectedDate === item.iso;
+                  const isDisabledDay =
+                    item.status === "unavailable" || item.status === "full";
                   const colors = STATUS_COLORS[item.status];
                   return (
                     <Pressable
                       onPress={() => handleSelectDay(item)}
+                      disabled={item.status === "unavailable"}
                       style={[
                         styles.dayCard,
                         isSelected && styles.dayCardSelected,
+                        isDisabledDay && styles.dayCardDisabled,
                       ]}
                       accessibilityRole="button"
-                      accessibilityState={{ selected: isSelected }}
+                      accessibilityState={{
+                        selected: isSelected,
+                        disabled: item.status === "unavailable",
+                      }}
                     >
                       <Text
                         style={[
@@ -1487,30 +1693,146 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
             <Text style={styles.sectionSubtitle}>
               Selecciona uno de los horarios configurados por tu comunidad.
             </Text>
+
+            {showStudyTherapySelector && studyTherapyType ? (
+              <View style={styles.bookingTypeSection}>
+                <Text style={styles.bookingTypeLabel}>Modalidad de reserva</Text>
+                <View style={styles.bookingTypeSegmentRow}>
+                  <Pressable
+                    onPress={() => setBookingTypeCode("event")}
+                    style={[
+                      styles.bookingTypeOption,
+                      !isStudyTherapySelected && styles.bookingTypeOptionActive,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: !isStudyTherapySelected }}
+                  >
+                    <Text
+                      style={[
+                        styles.bookingTypeOptionTitle,
+                        !isStudyTherapySelected &&
+                          styles.bookingTypeOptionTitleActive,
+                      ]}
+                    >
+                      Evento
+                    </Text>
+                    <Text
+                      style={[
+                        styles.bookingTypeOptionSub,
+                        !isStudyTherapySelected &&
+                          styles.bookingTypeOptionSubActive,
+                      ]}
+                    >
+                      {selectedSpace?.event_price
+                        ? `$${Math.round(selectedSpace.event_price).toLocaleString("es-CL")}`
+                        : "Tarifa normal"}
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => setBookingTypeCode(STUDY_THERAPY_CODE)}
+                    style={[
+                      styles.bookingTypeOption,
+                      isStudyTherapySelected &&
+                        styles.bookingTypeOptionStudyActive,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isStudyTherapySelected }}
+                  >
+                    <Text
+                      style={[
+                        styles.bookingTypeOptionTitle,
+                        isStudyTherapySelected &&
+                          styles.bookingTypeOptionStudyTitleActive,
+                      ]}
+                    >
+                      {studyTherapyType.name || "Estudio o terapia"}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.bookingTypeOptionSub,
+                        isStudyTherapySelected &&
+                          styles.bookingTypeOptionStudySubActive,
+                      ]}
+                    >
+                      Gratis ($0)
+                    </Text>
+                  </Pressable>
+                </View>
+
+                {studyTherapyType.description && isStudyTherapySelected ? (
+                  <Text style={styles.bookingTypeHelper}>
+                    {studyTherapyType.description}
+                  </Text>
+                ) : null}
+
+                {isStudyTherapySelected && !isStudyTherapyAllowedForSelectedDate ? (
+                  <View style={styles.bookingTypeWarningBox}>
+                    <AlertCircle size={18} color="#b45309" />
+                    <View style={{ flex: 1, gap: 6 }}>
+                      <Text style={styles.bookingTypeWarningText}>
+                        Estudio o terapia solo está disponible:{" "}
+                        {formatAllowedDays(studyTherapyType.allowed_days)}
+                      </Text>
+                      <Pressable
+                        onPress={() => setBookingTypeCode("event")}
+                        style={styles.bookingTypeSwitchBtn}
+                      >
+                        <Text style={styles.bookingTypeSwitchBtnText}>
+                          Cambiar a Evento
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                ) : null}
+
+                {isStudyTherapyQuotaExceeded ? (
+                  <View style={styles.bookingTypeWarningBox}>
+                    <AlertCircle size={18} color="#b91c1c" />
+                    <View style={{ flex: 1 }}>
+                      <Text
+                        style={[
+                          styles.bookingTypeWarningText,
+                          { color: "#991b1b" },
+                        ]}
+                      >
+                        Alcanzaste el tope mensual de reservas Estudio o terapia
+                        para este espacio (
+                        {eligibility?.bookingTypeQuota?.usedThisMonth}/
+                        {eligibility?.bookingTypeQuota?.maxMonthlyPerDept}).
+                      </Text>
+                    </View>
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
+
             <View style={styles.blockGrid}>
               {scheduleOptions.map((block) => {
                 const info = selectedDayInfo;
                 const isConfiguredSection = timeSections.length > 0;
                 const isToday = info?.iso === dayjs().format("YYYY-MM-DD");
-                const endTimePart = block.range.split("-")[1]?.trim();
+                const endTimePart = block.section
+                  ? formatTime(block.section.end_time)
+                  : block.range.split("-")[1]?.trim();
                 const isPastSlot = Boolean(
                   isToday &&
+                    !block.isOvernightSlot &&
                     endTimePart &&
                     /^\d{2}:\d{2}$/.test(endTimePart) &&
                     dayjs(`${info?.iso} ${endTimePart}`, "YYYY-MM-DD HH:mm").isBefore(
                       dayjs(),
                     ),
                 );
-                const isTaken = isConfiguredSection
-                  ? Boolean(
-                      info?.takenSectionIds.includes(block.id) ||
-                        info?.takenTimeRanges.includes(block.range) ||
-                        (block.block === "morning" && info?.legacyAmTaken) ||
-                        (block.block === "afternoon" && info?.legacyPmTaken),
-                    )
-                  : block.id === "morning"
-                    ? info?.amTaken
-                    : info?.pmTaken;
+                const isTaken =
+                  isConfiguredSection && block.section
+                    ? isSectionTakenOnDay(
+                        block.section,
+                        info?.occupancySlots ?? [],
+                      )
+                    : block.id === "morning"
+                      ? info?.amTaken
+                      : info?.pmTaken;
                 const isUnavailable = Boolean(isTaken || isPastSlot);
                 const isSelected = isConfiguredSection
                   ? selectedTimeSectionId === block.id
@@ -1541,6 +1863,13 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
                         <Clock size={16} color="#fff" />
                         <Text style={styles.blockRange}>{block.range}</Text>
                       </View>
+                      {block.isOvernightSlot ? (
+                        <View style={styles.overnightBadge}>
+                          <Text style={styles.overnightBadgeText}>
+                            Termina al día siguiente (+1d)
+                          </Text>
+                        </View>
+                      ) : null}
                       <Text style={styles.blockTitle}>{block.title}</Text>
                       <Text style={styles.blockDescription}>
                         {block.description}
@@ -1578,7 +1907,7 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
                   <Text style={styles.summaryText}>
                     {formatLongDate(selectedDayInfo.iso)} ·{" "}
                     {selectedTimeSection
-                      ? `${selectedTimeSection.name} (${formatTime(selectedTimeSection.start_time)} - ${formatTime(selectedTimeSection.end_time)})`
+                      ? `${selectedTimeSection.name} (${formatTimeRange(selectedTimeSection.start_time, selectedTimeSection.end_time)})`
                       : getBlockLabel(selectedBlock)}
                   </Text>
                 </View>
@@ -1586,18 +1915,34 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
                   <Text style={styles.summaryPaymentTitle}>
                     Detalle de Pago
                   </Text>
-                  <View style={styles.summaryPaymentRow}>
-                    <Text style={styles.summaryPaymentLabel}>
-                      Monto a pagar
-                    </Text>
-                    <Text style={styles.summaryPaymentAmount}>
-                      ${Math.round(costInfo?.cost || 0).toLocaleString("es-CL")}
-                    </Text>
-                  </View>
-                  {costInfo?.isGrace && (
-                    <Text style={styles.summaryPaymentNote}>
-                      * Se ha aplicado un beneficio de tu comunidad.
-                    </Text>
+                  {isStudyTherapySelected ? (
+                    <View style={styles.studyTherapySummaryBox}>
+                      <View style={styles.studyTherapyBadge}>
+                        <Sparkles size={13} color="#065f46" />
+                        <Text style={styles.studyTherapyBadgeText}>
+                          Gratis (Estudio o terapia)
+                        </Text>
+                      </View>
+                      <Text style={styles.summaryPaymentNote}>
+                        No descuenta días de gracia de eventos.
+                      </Text>
+                    </View>
+                  ) : (
+                    <>
+                      <View style={styles.summaryPaymentRow}>
+                        <Text style={styles.summaryPaymentLabel}>
+                          Monto a pagar
+                        </Text>
+                        <Text style={styles.summaryPaymentAmount}>
+                          ${Math.round(costInfo?.cost || 0).toLocaleString("es-CL")}
+                        </Text>
+                      </View>
+                      {costInfo?.isGrace && (
+                        <Text style={styles.summaryPaymentNote}>
+                          * Se ha aplicado un beneficio de tu comunidad.
+                        </Text>
+                      )}
+                    </>
                   )}
                 </View>
               </View>
@@ -1606,10 +1951,21 @@ export default function ReservationWizard({ onExit }: ReservationWizardProps) {
             <Pressable
               style={[
                 styles.primaryButton,
-                (!selectedBlock || submitting) && styles.primaryButtonDisabled,
+                (!selectedBlock ||
+                  submitting ||
+                  !isStudyTherapyAllowedForSelectedDate ||
+                  isStudyTherapyQuotaExceeded ||
+                  isCooldownBlocked) &&
+                  styles.primaryButtonDisabled,
               ]}
               onPress={handleConfirmReservation}
-              disabled={!selectedBlock || submitting}
+              disabled={
+                !selectedBlock ||
+                submitting ||
+                !isStudyTherapyAllowedForSelectedDate ||
+                isStudyTherapyQuotaExceeded ||
+                isCooldownBlocked
+              }
               accessibilityRole="button"
             >
               {submitting ? (
@@ -1979,6 +2335,9 @@ const styles = StyleSheet.create({
     shadowRadius: 24,
     elevation: 6,
   },
+  dayCardDisabled: {
+    opacity: 0.5,
+  },
   dayWeekday: {
     fontSize: 12,
     fontWeight: "600",
@@ -2062,6 +2421,125 @@ const styles = StyleSheet.create({
     color: "#f1f5f9",
     fontWeight: "600",
     fontSize: 13,
+    flexShrink: 1,
+  },
+  overnightBadge: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: "rgba(252, 211, 77, 0.22)",
+  },
+  overnightBadgeText: {
+    color: "#fde68a",
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  bookingTypeSection: {
+    marginTop: 16,
+    gap: 10,
+  },
+  bookingTypeLabel: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#374151",
+  },
+  bookingTypeSegmentRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  bookingTypeOption: {
+    flex: 1,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: "#e5e7eb",
+    backgroundColor: "#f9fafb",
+    alignItems: "center",
+    gap: 2,
+  },
+  bookingTypeOptionActive: {
+    borderColor: "#1849B2",
+    backgroundColor: "#EAF1FF",
+  },
+  bookingTypeOptionStudyActive: {
+    borderColor: "#10b981",
+    backgroundColor: "#ecfdf5",
+  },
+  bookingTypeOptionTitle: {
+    fontSize: 13.5,
+    fontWeight: "700",
+    color: "#374151",
+    textAlign: "center",
+  },
+  bookingTypeOptionTitleActive: {
+    color: "#0D2245",
+  },
+  bookingTypeOptionStudyTitleActive: {
+    color: "#065f46",
+  },
+  bookingTypeOptionSub: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#6b7280",
+  },
+  bookingTypeOptionSubActive: {
+    color: "#1849B2",
+  },
+  bookingTypeOptionStudySubActive: {
+    color: "#059669",
+  },
+  bookingTypeHelper: {
+    fontSize: 12,
+    color: "#4b5563",
+    lineHeight: 17,
+  },
+  bookingTypeWarningBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: "#fffbeb",
+    borderWidth: 1,
+    borderColor: "#fde68a",
+  },
+  bookingTypeWarningText: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: "#92400e",
+    lineHeight: 18,
+  },
+  bookingTypeSwitchBtn: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "#0D2245",
+  },
+  bookingTypeSwitchBtnText: {
+    color: "#ffffff",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  studyTherapySummaryBox: {
+    gap: 6,
+  },
+  studyTherapyBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    alignSelf: "flex-start",
+    backgroundColor: "#d1fae5",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  studyTherapyBadgeText: {
+    color: "#065f46",
+    fontSize: 12.5,
+    fontWeight: "700",
   },
   blockTitle: {
     fontSize: 20,

@@ -16,4 +16,9 @@ export type Reservation =
     time_section_id?: string | null;
     start_time?: string | null;
     end_time?: string | null;
+    starts_at?: string | null;
+    ends_at?: string | null;
+    booking_type_id?: string | null;
+    booking_type_code?: string | null;
+    booking_type_name?: string | null;
   };
