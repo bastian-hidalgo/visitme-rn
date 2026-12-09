@@ -22,10 +22,11 @@ import { AnimatePresence, MotiView } from "moti";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Keyboard,
+  type KeyboardEvent,
   Platform,
   Pressable,
   StyleSheet,
-  useWindowDimensions,
   View,
 } from "react-native";
 import {
@@ -136,7 +137,6 @@ export default function LoginScreen() {
     authRestrictionMessage,
   } = useSupabaseAuth();
   const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
   const router = useRouter();
 
   // Crashlytics hooks
@@ -156,6 +156,7 @@ export default function LoginScreen() {
 
   const bottomSheetRef = useRef<BottomSheetModal>(null);
   const [isShowingEmailForm, setIsShowingEmailForm] = useState(false);
+  const [androidKeyboardPadding, setAndroidKeyboardPadding] = useState(0);
   const isMountedRef = useRef(true);
 
   useEffect(() => {
@@ -163,6 +164,28 @@ export default function LoginScreen() {
       isMountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+
+    const showSub = Keyboard.addListener(
+      "keyboardDidShow",
+      (event: KeyboardEvent) => {
+        const kbHeight = event.endCoordinates.height;
+        setAndroidKeyboardPadding(kbHeight > 0 ? kbHeight + insets.bottom : 0);
+        bottomSheetRef.current?.snapToIndex(1);
+      },
+    );
+
+    const hideSub = Keyboard.addListener("keyboardDidHide", () => {
+      setAndroidKeyboardPadding(0);
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [insets.bottom]);
 
   // Video Player
   const player = useVideoPlayer(videoSource, (player) => {
@@ -193,6 +216,9 @@ export default function LoginScreen() {
     setIsShowingEmailForm(true);
     player.pause();
     bottomSheetRef.current?.present();
+    requestAnimationFrame(() => {
+      bottomSheetRef.current?.snapToIndex(1);
+    });
     Toast.show({
       type: "success",
       text1: "Modo demo activado",
@@ -211,13 +237,14 @@ export default function LoginScreen() {
   }, []);
 
   const handleHideEmailForm = useCallback(() => {
+    Keyboard.dismiss();
     setIsShowingEmailForm(false);
     setErrorMessage(null);
     setStatusMessage(null);
     bottomSheetRef.current?.snapToIndex(0);
   }, []);
 
-  const snapPoints = useMemo(() => ["45%", "85%"], []);
+  const snapPoints = useMemo(() => ["48%", "88%"], []);
 
   const openLoginOptions = useCallback(() => {
     player.pause();
@@ -481,20 +508,32 @@ export default function LoginScreen() {
         ref={bottomSheetRef}
         index={0}
         snapPoints={snapPoints}
+        enableDynamicSizing={false}
+        topInset={insets.top}
         backdropComponent={renderBackdrop}
         enablePanDownToClose
-        keyboardBehavior="interactive"
+        keyboardBehavior="extend"
         keyboardBlurBehavior="restore"
         android_keyboardInputMode="adjustResize"
         handleIndicatorStyle={{ backgroundColor: "#E2E8F0", width: 40 }}
         backgroundStyle={{ borderRadius: 32 }}
         onDismiss={() => {
+          Keyboard.dismiss();
+          setAndroidKeyboardPadding(0);
           resumeVideo();
           handleHideEmailForm();
         }}
       >
         <BottomSheetScrollView
-          contentContainerStyle={styles.bottomSheetContent}
+          contentContainerStyle={[
+            styles.bottomSheetContent,
+            {
+              paddingBottom:
+                Math.max(insets.bottom + 24, 40) +
+                (Platform.OS === "android" ? androidKeyboardPadding : 0),
+            },
+          ]}
+          keyboardDismissMode="interactive"
           keyboardShouldPersistTaps="handled"
         >
           <View style={styles.sheetHeader}>
@@ -741,6 +780,8 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     fontSize: 16,
     color: "#1E293B",
+    textAlignVertical: "center",
+    includeFontPadding: false,
   },
   formSubmitButton: {
     backgroundColor: "#6366F1",
