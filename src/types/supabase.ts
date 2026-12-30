@@ -1572,6 +1572,11 @@ export type Database = {
       }
       feedback: {
         Row: {
+          category: string
+          folio: number
+          response_revision: number
+          resident_read_revision: number
+          has_unread_update: boolean
           community_id: string
           created_at: string | null
           department_id: string
@@ -1586,6 +1591,11 @@ export type Database = {
           user_id: string
         }
         Insert: {
+          category?: string
+          folio?: never
+          response_revision?: number
+          resident_read_revision?: number
+          has_unread_update?: never
           community_id: string
           created_at?: string | null
           department_id: string
@@ -1600,6 +1610,11 @@ export type Database = {
           user_id: string
         }
         Update: {
+          category?: string
+          folio?: never
+          response_revision?: number
+          resident_read_revision?: number
+          has_unread_update?: never
           community_id?: string
           created_at?: string | null
           department_id?: string
@@ -5024,6 +5039,10 @@ export type Database = {
       }
     }
     Functions: {
+      mark_feedback_update_read: {
+        Args: { p_feedback_id: string; p_revision: number }
+        Returns: boolean
+      }
       assert_visitme_quote_access: { Args: never; Returns: undefined }
       block_user_in_community: {
         Args: { p_community_id: string; p_user_id: string }

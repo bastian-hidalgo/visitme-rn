@@ -1,0 +1,329 @@
+diff --git a/app/api/feedback/status/route.ts b/app/api/feedback/status/route.ts
+--- a/app/api/feedback/status/route.ts
++++ b/app/api/feedback/status/route.ts
+@@ -1,6 +1,7 @@
+ import { createServerRouteSupabaseClient } from '@/lib/supabase/server'
+ import { supabaseAdmin } from '@/lib/supabase-admin'
+ import { sendNotification } from '@/lib/onesignal'
++import { assessFeedbackPush, feedbackPushEnabled, type FeedbackNotificationStatus } from '@/lib/feedback-notification'
+ import { NextResponse } from 'next/server'
+ 
+ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+@@ -15,17 +16,18 @@
+   if (!body || typeof body.id !== 'string' || !uuid.test(body.id) ||
+       typeof body.communityId !== 'string' || !uuid.test(body.communityId) ||
+       !['pendiente','en_revision'].includes(body.previousStatus) ||
++      !Number.isSafeInteger(body.previousRevision) || body.previousRevision < 0 ||
+       !['en_revision','resuelto'].includes(body.status) ||
+       typeof body.notes !== 'string' || body.notes.length > 2000 ||
+       (body.status === 'resuelto' && body.notes.trim().length < 3))
+     return NextResponse.json({error:'Solicitud inválida'}, {status:400})
+   const {data:row,error}=await client.from('feedback').update({
+     status:body.status,resolution_notes:body.notes.trim()||null,
+-  }).eq('id',body.id).eq('community_id',body.communityId).eq('status',body.previousStatus).select('*').maybeSingle()
++  }).eq('id',body.id).eq('community_id',body.communityId).eq('status',body.previousStatus).eq('response_revision',body.previousRevision).select('*').maybeSingle()
+   if(error) return NextResponse.json({error:'No se pudo guardar el cambio'}, {status:400})
+   if(!row) return NextResponse.json({error:'Solicitud no disponible o modificada'}, {status:409})
+-  let notification: 'sent'|'skipped'|'failed'='skipped'
+-  if(body.previousStatus!==row.status){
++  let notification: FeedbackNotificationStatus='skipped'
++  if(row.response_revision > body.previousRevision && feedbackPushEnabled(process.env)){
+     try {
+       const [profile,membership]=await Promise.all([
+         supabaseAdmin.from('users').select('id,accepts_notifications').eq('id',row.user_id).eq('active',true).maybeSingle(),
+@@ -42,7 +44,13 @@
+             {en: 'Visitme · Solicitud actualizada'},
+             {include_player_ids: ids,app_url:'visitme://',web_url:'https://app.visitme.cl',data:{type:'feedback_status_changed',route:'feedback',community_id:row.community_id}},
+           )
+-          notification=result?.id&&!result?.errors?'sent':'failed'
++          const assessment=assessFeedbackPush(result,ids)
++          notification=assessment.status
++          if(assessment.invalidIds.length){
++            const {error:cleanupError}=await supabaseAdmin.from('onesignal_players').delete()
++              .eq('user_id',row.user_id).in('player_id',assessment.invalidIds)
++            if(cleanupError)console.warn('[ComplaintBook] Could not clean invalid push subscriptions',cleanupError.code)
++          }
+         }
+       }
+     } catch { notification='failed' }
+diff --git a/app/c/[community]/concierge/feedbacks/[id]/page.tsx b/app/c/[community]/concierge/feedbacks/[id]/page.tsx
+--- a/app/c/[community]/concierge/feedbacks/[id]/page.tsx
++++ b/app/c/[community]/concierge/feedbacks/[id]/page.tsx
+@@ -67,13 +67,14 @@
+       const result=await fetch('/api/feedback/status',{
+         method:'POST',credentials:'same-origin',
+         headers:{'Content-Type':'application/json',...(session?.access_token?{Authorization:`Bearer ${session.access_token}`}:{})},
+-        body:JSON.stringify({id:row.id,communityId,previousStatus:row.status,status:next,notes}),
++        body:JSON.stringify({id:row.id,communityId,previousStatus:row.status,previousRevision:row.response_revision,status:next,notes}),
+       })
+       if(result.status===409){toast.error('La solicitud cambió. Actualiza antes de continuar.');setVersion(v=>v+1);return}
+       const payload=await result.json()
+       if(!result.ok||!payload.row)throw new Error('No se pudo guardar')
+       const updated=payload.row as Feedback
+-      setRow(updated);setNotes(updated.resolution_notes??'');toast.success(next==='resuelto'?'Solicitud resuelta':'Solicitud en revisión')
++      setRow(updated);setNotes(updated.resolution_notes??'');toast.success(next==='resuelto'?'Solicitud resuelta':row.status===next?'Respuesta guardada':'Solicitud en revisión')
++      if(payload.notification==='partial')toast('El cambio se guardó; algunos dispositivos no pudieron recibir la notificación.')
+       if(payload.notification==='failed')toast.error('El cambio se guardó, pero la notificación no pudo enviarse.')
+     } catch {toast.error('No se pudo guardar el cambio.')} finally{inFlight.current=false;setSaving(false)}
+   }
+diff --git a/components/contexts/ResidentContext.tsx b/components/contexts/ResidentContext.tsx
+--- a/components/contexts/ResidentContext.tsx
++++ b/components/contexts/ResidentContext.tsx
+@@ -8,7 +8,7 @@
+ import { Alert } from "@/types/alerts";
+ import { Reservation } from "@/types/reservation";
+ import type { Database } from "@/types/supabase";
+-import React, { createContext, useContext, useEffect, useState } from "react";
++import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+ // Fechas: usar util de tiempo de '@/lib/time' (no usar Date/ISO directos).
+ 
+ interface ResidentContextType {
+@@ -22,6 +22,8 @@
+   isInvitationPanelOpen: boolean;
+   isPackagesPanelOpen: boolean;
+   isFeedbackPanelOpen: boolean;
++  unreadFeedbackCount: number;
++  refreshFeedbackUpdates: () => Promise<void>;
+   isAnyPanelOpen: boolean;
+   loadingAlerts: boolean;
+   loadingReservations: boolean;
+@@ -87,6 +89,30 @@
+   const [isFeedbackPanelOpen, setFeedbackPanelOpen] = useState(false);
+ 
+   const { communityId, id, loading: userLoading } = useUser();
++  const feedbackScope = id && communityId ? `${id}:${communityId}` : "";
++  const [feedbackUpdates, setFeedbackUpdates] = useState({scope:"",count:0});
++  const feedbackRequest = useRef(0);
++  const activeFeedbackScope = useRef(feedbackScope);
++  activeFeedbackScope.current = feedbackScope;
++  const refreshFeedbackUpdates = useCallback(async () => {
++    if(!id || !communityId || activeFeedbackScope.current !== feedbackScope) return;
++    const version=++feedbackRequest.current;
++    try {
++      const {count,error}=await supabase.from("feedback").select("id",{count:"exact",head:true})
++        .eq("user_id",id).eq("community_id",communityId).eq("has_unread_update",true);
++      if(!error && version===feedbackRequest.current && activeFeedbackScope.current===feedbackScope)
++        setFeedbackUpdates({scope:feedbackScope,count:count??0});
++    } catch { /* keep the last successful count */ }
++  },[id,communityId,feedbackScope]);
++  useEffect(()=>{
++    if(!feedbackScope)return;
++    void refreshFeedbackUpdates();
++    const refreshWhenVisible=()=>{if(document.visibilityState==="visible")void refreshFeedbackUpdates()};
++    const interval=window.setInterval(refreshWhenVisible,15000);
++    document.addEventListener("visibilitychange",refreshWhenVisible);
++    return()=>{window.clearInterval(interval);document.removeEventListener("visibilitychange",refreshWhenVisible)};
++  },[feedbackScope,refreshFeedbackUpdates]);
++
+ 
+   const refreshSurveys = async () => {
+     setLoadingSurveys(true);
+@@ -328,6 +354,8 @@
+         setSelectedSurvey,
+         refreshSurveys,
+         isFeedbackPanelOpen,
++        unreadFeedbackCount: feedbackUpdates.scope === feedbackScope ? feedbackUpdates.count : 0,
++        refreshFeedbackUpdates,
+         openFeedbackPanel,
+         alerts,
+         reservations,
+diff --git a/components/resident/ResidentDashboard.tsx b/components/resident/ResidentDashboard.tsx
+--- a/components/resident/ResidentDashboard.tsx
++++ b/components/resident/ResidentDashboard.tsx
+@@ -1,6 +1,7 @@
+ 'use client'
+ 
+ import { useState } from 'react'
++import { NotebookPen, ArrowUpRight } from 'lucide-react'
+ import { motion } from 'framer-motion'
+ import Header from './Header'
+ import HeroBanner from './HeroBanner'
+@@ -31,7 +32,9 @@
+   const {
+     isAnyPanelOpen,
+     reservations,
+-    fetchReservations
++    fetchReservations,
++    unreadFeedbackCount,
++    openFeedbackPanel
+   } = useResidentContext()
+   const [cancelReservationId, setCancelReservationId] = useState<string | null>(null)
+   const [cancellationReason, setCancellationReason] = useState<string | null>(null)
+@@ -56,6 +59,16 @@
+           <HeroBanner reservationStatus={status} reservationDate={formattedDate} />
+         </motion.div>
+ 
++        {unreadFeedbackCount > 0 && (
++          <button onClick={openFeedbackPanel} className="mt-4 flex w-full items-center gap-3 rounded-2xl border border-primary/30 bg-primary/5 p-4 text-left hover:bg-primary/10 transition-colors">
++            <NotebookPen size={23} className="shrink-0 text-primary" />
++            <span className="flex-1">
++              <span className="block font-semibold">Libro de reclamos</span>
++              <span className="block text-sm text-base-content/70">{unreadFeedbackCount===1?'Tienes una solicitud con novedades':`Tienes ${unreadFeedbackCount} solicitudes con novedades`}</span>
++            </span>
++            <ArrowUpRight size={18} className="text-primary" />
++          </button>
++        )}
+         <motion.div className="mt-6" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, delay: 0.1 }}>
+           <SurveysSlider />
+         </motion.div>
+diff --git a/components/resident/sidepanels/FeedbackPanel.tsx b/components/resident/sidepanels/FeedbackPanel.tsx
+--- a/components/resident/sidepanels/FeedbackPanel.tsx
++++ b/components/resident/sidepanels/FeedbackPanel.tsx
+@@ -21,6 +21,7 @@
+ function ComplaintBook({open,close}:{open:boolean;close:()=>void}){
+   const {id,communityId,communityName,userDepartments}=useUser()
+   const units=userDepartments.filter(unit=>unit.community_id===communityId)
++  const {unreadFeedbackCount,refreshFeedbackUpdates}=useResidentContext()
+   const reduce=useReducedMotion()
+   const [rows,setRows]=useState<Feedback[]>([])
+   const [loading,setLoading]=useState(false)
+@@ -47,7 +48,7 @@
+     if(!communityId||!id)return
+     const version=++request.current;setLoading(true);setReadError(false)
+     try{
+-      const {data,error}=await supabase.from('feedback').select('*').eq('community_id',communityId).eq('user_id',id).order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+25)
++      const {data,error}=await supabase.from('feedback').select('*').eq('community_id',communityId).eq('user_id',id).order('has_unread_update',{ascending:false}).order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+25)
+       if(error)throw error
+       if(version!==request.current)return
+       const items=(data??[]).slice(0,25)
+@@ -61,12 +62,30 @@
+     return()=>{cancelAnimationFrame(frame);invalidate()}
+   },[open,load,invalidate])
+   useEffect(()=>{
++    if(!open||mode!=='history'||loading||rows.length>25)return
++    const interval=window.setInterval(()=>{if(document.visibilityState==='visible')void load()},15000)
++    return()=>window.clearInterval(interval)
++  },[open,mode,loading,rows.length,load])
++  useEffect(()=>{
+     if(mode!=='detail'||!selected?.image_url)return
+     let live=true
+     const path=selected.image_url
+     void supabase.storage.from('feedback-images').createSignedUrl(path,300).then(({data,error})=>{if(live)setSignedEvidence({path,url:data?.signedUrl??null,error:!!error||!data})},()=>{if(live)setSignedEvidence({path,url:null,error:true})})
+     return()=>{live=false}
+   },[selected,mode])
++  useEffect(()=>{
++    if(!open||mode!=='detail'||!selected?.has_unread_update)return
++    const viewed=selected
++    let live=true
++    const acknowledge=async()=>{
++      const {data,error}=await supabase.rpc('mark_feedback_update_read',{p_feedback_id:viewed.id,p_revision:viewed.response_revision})
++      if(error)return
++      if(data&&live)setRows(old=>old.map(row=>row.id===viewed.id&&row.response_revision===viewed.response_revision?{...row,resident_read_revision:viewed.response_revision,has_unread_update:false}:row))
++      void refreshFeedbackUpdates()
++    }
++    void acknowledge().catch(()=>{})
++    return()=>{live=false}
++  },[open,mode,selected,refreshFeedbackUpdates])
+   const start=()=>{setUnit(previous=>units.some(u=>u.department_id===previous)?previous:units.length===1?units[0].department_id:'');setMode('form')}
+   const submit=async()=>{
+     if(busy.current||!id||!communityId)return
+@@ -99,7 +118,7 @@
+   }
+   return <AnimatePresence>{open&&<motion.aside role="dialog" aria-modal="true" aria-label="Libro de reclamos" className="fixed inset-y-0 right-0 z-50 w-full max-w-md overflow-y-auto bg-base-100 shadow-2xl p-5 space-y-5" initial={{x:reduce?0:'100%',opacity:0}} animate={{x:0,opacity:1}} exit={{x:reduce?0:'100%',opacity:0}} transition={{duration:reduce?0.12:0.23,ease:[0.23,1,0.32,1]}}>
+     <header className="flex items-center gap-3">{mode!=='history'&&<button className="btn btn-circle btn-ghost btn-sm" aria-label="Volver al historial" disabled={saving} onClick={()=>{setMode('history');void load()}}><ArrowLeft size={18}/></button>}<div className="flex-1"><h2 className="text-xl font-bold">{mode==='history'?'Libro de reclamos':mode==='form'?'Nueva solicitud':'Detalle de solicitud'}</h2><p className="text-sm text-base-content/60">{communityName}</p></div><button className="btn btn-circle btn-ghost btn-sm" aria-label="Cerrar" disabled={saving} onClick={()=>{setMode('history');close()}}><X size={20}/></button></header>
+-    {mode==='history'&&<><section className="rounded-2xl bg-primary text-primary-content p-5 space-y-3"><BookOpen size={26}/><h3 className="text-lg font-bold">Tu voz en la comunidad</h3><p className="text-sm">Envía reclamos y sugerencias y consulta su seguimiento.</p><button className="btn btn-block rounded-full" onClick={start}><Plus size={18}/> Nueva solicitud</button></section><div className="flex items-center justify-between"><h3 className="font-bold">Mis solicitudes</h3><button className="btn btn-ghost btn-sm" onClick={()=>void load()} disabled={loading}>Actualizar</button></div>{readError&&<p className="text-error text-sm">No pudimos cargar el historial.</p>}{loading&&!rows.length&&<div className="skeleton h-24 w-full"/>}{!loading&&!readError&&!rows.length&&<p className="text-base-content/60">Aún no tienes solicitudes.</p>}{rows.map(row=><button key={row.id} onClick={()=>{setSelected(row);setMode('detail')}} className="w-full text-left rounded-2xl border border-base-300 p-4 hover:bg-base-200 transition-colors space-y-2"><div className="flex justify-between gap-2 text-xs"><span>{folio(row)} · {typeLabel(row.type)}</span><span className="badge badge-outline">{statusLabel(row.status)}</span></div><p className="font-semibold line-clamp-2">{row.message}</p><p className="text-xs text-base-content/60">{row.created_at?format(row.created_at,'DD/MM/YYYY'):'—'}</p></button>)}{more&&<button className="btn btn-block btn-ghost" disabled={loading} onClick={()=>void load(page)}>Ver más</button>}</>}
++    {mode==='history'&&<><section className="rounded-2xl bg-primary text-primary-content p-5 space-y-3"><BookOpen size={26}/><h3 className="text-lg font-bold">Tu voz en la comunidad</h3><p className="text-sm">Envía reclamos y sugerencias y consulta su seguimiento.</p><button className="btn btn-block rounded-full" onClick={start}><Plus size={18}/> Nueva solicitud</button></section><div className="flex items-center justify-between"><h3 className="font-bold">Mis solicitudes</h3><button className="btn btn-ghost btn-sm" onClick={()=>void load()} disabled={loading}>Actualizar</button></div>{unreadFeedbackCount>0&&<p className="text-sm font-semibold text-primary">{unreadFeedbackCount===1?'1 solicitud con novedades sin leer':`${unreadFeedbackCount} solicitudes con novedades sin leer`}</p>}{readError&&<p className="text-error text-sm">No pudimos cargar el historial.</p>}{loading&&!rows.length&&<div className="skeleton h-24 w-full"/>}{!loading&&!readError&&!rows.length&&<p className="text-base-content/60">Aún no tienes solicitudes.</p>}{rows.map(row=><button key={row.id} onClick={()=>{setSelected(row);setMode('detail')}} className="w-full text-left rounded-2xl border border-base-300 p-4 hover:bg-base-200 transition-colors space-y-2">{row.has_unread_update&&<span className="badge badge-info badge-soft">{row.resolution_notes?"Respuesta sin leer":"Estado actualizado"}</span>}<div className="flex justify-between gap-2 text-xs"><span>{folio(row)} · {typeLabel(row.type)}</span><span className="badge badge-outline">{statusLabel(row.status)}</span></div><p className="font-semibold line-clamp-2">{row.message}</p><p className="text-xs text-base-content/60">{row.created_at?format(row.created_at,'DD/MM/YYYY'):'—'}</p></button>)}{more&&<button className="btn btn-block btn-ghost" disabled={loading} onClick={()=>void load(page)}>Ver más</button>}</>}
+     {mode==='form'&&<><p className="text-sm text-base-content/60">Para emergencias, contacta directamente a conserjería.</p>{hasPendingAttempt?<div className="rounded-xl bg-base-200 p-4 space-y-2"><p className="font-semibold">Envío pendiente de confirmación</p><p>{message}</p></div>:<>
+       <div className="join w-full">{(['reclamo','sugerencia'] as const).map(value=><button key={value} className={`btn join-item flex-1 ${type===value?'btn-primary':'btn-outline'}`} aria-pressed={type===value} onClick={()=>setType(value)}>{typeLabel(value)}</button>)}</div>
+       <h3 className="font-medium">Unidad</h3><div className="flex flex-wrap gap-2">{units.map(item=><button key={item.department_id} aria-pressed={unit===item.department_id} className={`btn btn-sm rounded-full ${unit===item.department_id?'btn-primary':'btn-outline'}`} onClick={()=>setUnit(item.department_id)}>Unidad {item.department}</button>)}</div>
+diff --git a/components/resident/sidepanels/UserMenuPanel.jsx b/components/resident/sidepanels/UserMenuPanel.jsx
+--- a/components/resident/sidepanels/UserMenuPanel.jsx
++++ b/components/resident/sidepanels/UserMenuPanel.jsx
+@@ -4,7 +4,7 @@
+ import Image from 'next/image'
+ import Link from 'next/link'
+ import { motion } from 'framer-motion'
+-import { Camera, Lightbulb, ArrowLeftRight } from 'lucide-react'
++import { Camera, NotebookPen, ArrowLeftRight } from 'lucide-react'
+ import SidePanel from '@/components/ui/SidePanel'
+ import LogoutButton from '@/components/logout-button'
+ import { useResidentContext } from '@/components/contexts/ResidentContext'
+@@ -15,7 +15,7 @@
+ import { SKIP_COMMUNITY_AUTO_REDIRECT_KEY } from '@/utils/storageKeys'
+ 
+ export default function UserMenuPanel({ isOpen, onClose }) {
+-  const { openFeedbackPanel } = useResidentContext()
++  const { openFeedbackPanel, unreadFeedbackCount } = useResidentContext()
+   const { openAvatarPanel } = useSidePanel()
+   const { avatarUrl, communityName, id } = useUser()
+   const [hasMultipleCommunities, setHasMultipleCommunities] = useState(false)
+@@ -81,8 +81,9 @@
+         </motion.li>
+         <motion.li initial={{ x: 20, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ delay: 0.05 }}>
+           <button onClick={handleFeedback} className="flex items-center gap-2">
+-            <Lightbulb className="w-4 h-4" />
++            <NotebookPen className="w-4 h-4" />
+             Libro de reclamos
++            {unreadFeedbackCount > 0 && <span className="badge badge-primary badge-sm" aria-label={`${unreadFeedbackCount} solicitudes con novedades`}>{unreadFeedbackCount}</span>}
+           </button>
+         </motion.li>
+         {hasMultipleCommunities && (
+diff --git a/lib/feedback-notification.test.ts b/lib/feedback-notification.test.ts
+new file mode 100644
+--- /dev/null
++++ b/lib/feedback-notification.test.ts
+@@ -0,0 +1,27 @@
++import { describe, expect, it } from 'vitest'
++import { assessFeedbackPush, feedbackPushEnabled } from './feedback-notification'
++
++describe('complaint book push safety', () => {
++  it('disables development and preview by default, even with production credentials', () => {
++    const url = 'https://example.supabase.co'
++    expect(feedbackPushEnabled({ NODE_ENV: 'development', NEXT_PUBLIC_SUPABASE_URL: url })).toBe(false)
++    expect(feedbackPushEnabled({ NODE_ENV: 'production', NEXT_PUBLIC_SUPABASE_URL: url })).toBe(false)
++    expect(feedbackPushEnabled({ NODE_ENV: 'production', VERCEL_ENV: 'preview', NEXT_PUBLIC_SUPABASE_URL: url })).toBe(false)
++    expect(feedbackPushEnabled({ NODE_ENV: 'production', NEXT_PUBLIC_SUPABASE_URL: 'http://localhost:54321' })).toBe(false)
++    expect(feedbackPushEnabled({ NODE_ENV: 'production', VERCEL_ENV: 'production', NEXT_PUBLIC_SUPABASE_URL: url })).toBe(true)
++    expect(feedbackPushEnabled({ NODE_ENV: 'development', FEEDBACK_PUSH_ENABLED: 'true' })).toBe(true)
++    expect(feedbackPushEnabled({ NODE_ENV: 'production', NEXT_PUBLIC_SUPABASE_URL: url, FEEDBACK_PUSH_ENABLED: 'false' })).toBe(false)
++  })
++  it('rejects all-invalid responses even when OneSignal returns an id', () => {
++    expect(assessFeedbackPush({id:'job',errors:{invalid_player_ids:['a','b']}},['a','b'])).toEqual({status:'failed',invalidIds:['a','b']})
++  })
++  it('identifies partial sends and only cleans IDs targeted in this request', () => {
++    expect(assessFeedbackPush({id:'job',errors:{invalid_subscription_ids:['a','unrelated']}},['a','b'])).toEqual({status:'partial',invalidIds:['a']})
++  })
++  it('does not count zero recipients or other errors as success', () => {
++    expect(assessFeedbackPush({id:'job',recipients:0},['a']).status).toBe('failed')
++    expect(assessFeedbackPush({id:'job',errors:['unauthorized']},['a']).status).toBe('failed')
++    expect(assessFeedbackPush(undefined,['a']).status).toBe('failed')
++    expect(assessFeedbackPush({id:'job'},['a']).status).toBe('sent')
++  })
++})
+diff --git a/lib/feedback-notification.ts b/lib/feedback-notification.ts
+new file mode 100644
+--- /dev/null
++++ b/lib/feedback-notification.ts
+@@ -0,0 +1,32 @@
++export type FeedbackNotificationStatus = 'sent' | 'partial' | 'skipped' | 'failed'
++
++export function feedbackPushEnabled(env: NodeJS.ProcessEnv): boolean {
++  if (env.FEEDBACK_PUSH_ENABLED === 'false') return false
++  if (env.FEEDBACK_PUSH_ENABLED === 'true') return true
++  // Do not let a local BO, preview, or HTTP Supabase sandbox notify real users.
++  if (env.NODE_ENV !== 'production' || env.VERCEL_ENV !== 'production') return false
++  try {
++    const url = new URL(env.NEXT_PUBLIC_SUPABASE_URL ?? '')
++    return url.protocol === 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
++  } catch { return false }
++}
++
++type PushResult = {
++  id?: unknown
++  recipients?: unknown
++  errors?: unknown
++  invalid_player_ids?: unknown
++  invalid_subscription_ids?: unknown
++} | null | undefined
++
++export function assessFeedbackPush(result: PushResult, targets: string[]) {
++  const errorObject = result?.errors && typeof result.errors === 'object' && !Array.isArray(result.errors)
++    ? result.errors as Record<string, unknown> : null
++  const candidates = [result?.invalid_player_ids, result?.invalid_subscription_ids, errorObject?.invalid_player_ids, errorObject?.invalid_subscription_ids]
++  const invalidIds = [...new Set(candidates.flatMap(value => Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string' && targets.includes(id)) : []))]
++  const validTargets = targets.filter(id => !invalidIds.includes(id))
++  const otherErrors = Boolean(result?.errors) && (!errorObject || Object.keys(errorObject).some(key => !['invalid_player_ids','invalid_subscription_ids'].includes(key)))
++  const accepted = typeof result?.id === 'string' && result.id.length > 0 && validTargets.length > 0 && result.recipients !== 0 && !otherErrors
++  const status: FeedbackNotificationStatus = accepted ? (invalidIds.length ? 'partial' : 'sent') : 'failed'
++  return { status, invalidIds }
++}

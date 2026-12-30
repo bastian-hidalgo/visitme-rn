@@ -1,0 +1,1135 @@
+--- a/app/c/[community]/concierge/feedbacks/page.tsx
++++ b/app/c/[community]/concierge/feedbacks/page.tsx
+@@ -2,133 +2,81 @@
+ 
+ import { useUser } from '@/components/providers/UserProvider'
+ import { supabase } from '@/lib/supabase/browser'
+-import { dayjs, format } from '@/lib/time'
+-import type { Database } from '@/types/supabase'
+-import { motion } from 'framer-motion'
+-import { useRouter } from 'next/navigation'
+-import { useEffect, useState } from 'react'
+-// Fechas: usar util de tiempo de '@/lib/time' (no usar Date/ISO directos).
++import { format } from '@/lib/time'
++import { categories, folio, statusLabel, typeLabel, type Feedback } from '@/lib/complaint-book'
++import { BookOpen, ChevronRight, RefreshCw, Search } from 'lucide-react'
++import Link from 'next/link'
++import { useCallback, useEffect, useState } from 'react'
+ 
+-export default function ConciergeFeedbackPage() {
+-  const { communityId } = useUser()
+-  const [feedbacks, setFeedbacks] = useState<any[]>([])
++const PAGE_SIZE = 30
++const filters = [{id:'all',label:'Todos'}, {id:'pendiente',label:'Pendientes'}, {id:'en_revision',label:'En revisión'}, {id:'resuelto',label:'Resueltos'}] as const
++
++export default function ComplaintBookPage() {
++  const { communityId, communitySlug } = useUser()
++  return <ComplaintList key={communityId} communityId={communityId} communitySlug={communitySlug} />
++}
++
++function ComplaintList({ communityId, communitySlug }: { communityId: string; communitySlug: string }) {
++  const [rows, setRows] = useState<Feedback[]>([])
++  const [status, setStatus] = useState('pendiente')
++  const [type, setType] = useState('all')
++  const [search, setSearch] = useState('')
++  const [page, setPage] = useState(0)
++  const [count, setCount] = useState(0)
+   const [loading, setLoading] = useState(true)
+-  const [startDate, setStartDate] = useState(dayjs().subtract(14, 'days').startOf('day'))
+-  const [endDate, setEndDate] = useState(dayjs().endOf('day'))
+-
+-  const router = useRouter()
++  const [error, setError] = useState(false)
++  const [refresh, setRefresh] = useState(0)
++  const [units, setUnits] = useState<Record<string,string>>({})
++  const [names, setNames] = useState<Record<string,string>>({})
++  const reload = useCallback(() => setRefresh(v => v + 1), [])
+ 
+   useEffect(() => {
+-    const fetchFeedbacks = async () => {
+-      if (!communityId) return
++    if (!communityId) return
++    let cancelled = false
++    setLoading(true); setError(false)
++    const fetchRows = async () => {
++      let query = supabase.from('feedback').select('*', {count:'exact'}).eq('community_id', communityId)
++      if (status !== 'all') query = query.eq('status', status)
++      if (type !== 'all') query = query.eq('type', type)
++      const term = search.trim()
++      if (/^#?\d{1,12}$/.test(term)) query = query.eq('folio', Number(term.replace('#','')))
++      else if (term) query = query.ilike('message', `%${term.replace(/[%_\\]/g, '\\$&')}%`)
++      const {data, error: dbError, count: total} = await query.order('created_at', {ascending:false}).order('id', {ascending:false}).range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1)
++      if (cancelled) return
++      if (dbError) { setError(true); setRows([]); setLoading(false); return }
++      setRows(data ?? []); setCount(total ?? 0)
++      const unitIds = [...new Set((data ?? []).map(row => row.department_id))]
++      const userIds = [...new Set((data ?? []).map(row => row.user_id))]
++      const [unitResult, userResult] = await Promise.all([
++        unitIds.length ? supabase.from('departments').select('id,number').eq('community_id',communityId).in('id',unitIds) : Promise.resolve({data:[]}),
++        userIds.length ? supabase.from('users').select('id,name').in('id',userIds) : Promise.resolve({data:[]}),
++      ])
++      if (cancelled) return
++      setUnits(Object.fromEntries((unitResult.data ?? []).map(row => [row.id,row.number ?? '—'])))
++      setNames(Object.fromEntries((userResult.data ?? []).map(row => [row.id,row.name ?? '—'])))
++      setLoading(false)
++    }
++    const timer = setTimeout(() => { void fetchRows().catch(() => { if (!cancelled) {setError(true);setLoading(false)} }) }, 180)
++    return () => { cancelled = true; clearTimeout(timer) }
++  }, [communityId, status, type, search, page, refresh])
+ 
+-      try {
+-        type FeedbackDetailedReturn = Database['public']['Functions']['get_feedback_detailed']['Returns']
+-        const { data, error } = await supabase
+-          .rpc('get_feedback_detailed')
+-
+-        if (error) throw error
+-
+-        const typed = (data as FeedbackDetailedReturn) ?? []
+-        const filtered = typed.filter((f) => {
+-          const created = dayjs(f.created_at)
+-          return created.isAfter(startDate) && created.isBefore(endDate)
+-        })
+-
+-        setFeedbacks(filtered)
+-      } catch (error) {
+-        console.error('Error al cargar feedbacks:', error)
+-        setFeedbacks([])
+-      } finally {
+-        setLoading(false)
+-      }
+-    }
+-
+-    fetchFeedbacks()
+-  }, [communityId, startDate, endDate])
+-
+-  return (
+-    <div className="min-h-screen bg-neutral-50">
+-      {/* Header - Consistent style */}
+-      <div className="bg-white border-b border-neutral-200 sticky top-0 z-10">
+-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+-          <div>
+-            <h1 className="text-2xl font-semibold text-neutral-800">Reclamos y sugerencias</h1>
+-            <p className="text-sm text-neutral-500 mt-1">Gestiona los reclamos y sugerencias de los residentes</p>
+-          </div>
+-        </div>
++  return <main className="mx-auto max-w-6xl px-4 py-7 sm:px-8 space-y-6">
++    <header className="flex flex-wrap items-center justify-between gap-4">
++      <div className="flex items-center gap-4"><div className="rounded-2xl bg-primary/10 p-3 text-primary"><BookOpen size={26}/></div><div><h1 className="text-2xl font-bold">Libro de reclamos</h1><p className="text-sm text-base-content/60">Gestiona y responde solicitudes de tu comunidad.</p></div></div>
++      <button type="button" onClick={reload} disabled={loading} className="btn btn-sm btn-ghost gap-2"><RefreshCw size={16}/> Actualizar</button>
++    </header>
++    <div className="flex flex-wrap gap-2" aria-label="Estado de solicitudes">{filters.map(item => <button key={item.id} className={`btn btn-sm rounded-full ${status === item.id ? 'btn-primary' : 'btn-ghost border border-base-300'}`} aria-pressed={status===item.id} onClick={() => {setStatus(item.id);setPage(0)}}>{item.label}</button>)}</div>
++    <section className="rounded-2xl border border-base-300 bg-base-100 overflow-hidden">
++      <div className="flex flex-wrap gap-3 p-4 border-b border-base-300 items-center">
++        <label className="input input-bordered rounded-xl flex items-center gap-2 flex-1 min-w-48"><Search size={17}/><input className="grow" aria-label="Buscar por folio o mensaje" placeholder="Buscar folio o mensaje" value={search} onChange={e=>{setSearch(e.target.value);setPage(0)}}/></label>
++        <div className="join">{[['all','Todos'],['reclamo','Reclamos'],['sugerencia','Sugerencias']].map(([key,label])=><button key={key} className={`join-item btn btn-sm ${type===key?'btn-primary':'btn-ghost border-base-300'}`} aria-pressed={type===key} onClick={()=>{setType(key);setPage(0)}}>{label}</button>)}</div>
+       </div>
+-
+-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
+-          <motion.h2 className="text-xl sm:text-2xl font-bold text-center sm:text-left" initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
+-            Reclamos y sugerencias
+-          </motion.h2>
+-        <div className="flex items-center gap-2">
+-          <div>
+-            <label className="label-text text-sm">Desde</label>
+-            <input
+-              type="date"
+-              className="input input-bordered input-sm"
+-              value={startDate.format('YYYY-MM-DD')}
+-              onChange={(e) => setStartDate(dayjs(e.target.value))}
+-            />
+-          </div>
+-          <div>
+-            <label className="label-text text-sm">Hasta</label>
+-            <input
+-              type="date"
+-              className="input input-bordered input-sm"
+-              value={endDate.format('YYYY-MM-DD')}
+-              onChange={(e) => setEndDate(dayjs(e.target.value).endOf('day'))}
+-            />
+-          </div>
+-        </div>
+-      </div>
+-
+-      <div className="flex-1 overflow-auto">
+-        {loading && <div className="text-sm text-base-content/60">Cargando feedbacks...</div>}
+-        {!loading && feedbacks.length > 0 && (
+-          <motion.div className="card bg-base-100 shadow-lg hover:shadow-xl transition-shadow" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3 }}>
+-            <div className="bg-white rounded-xl border border-base-200 p-2">
+-              <table className="table table-zebra w-full">
+-                <thead>
+-                  <tr>
+-                    <th>Residente</th>
+-                    <th>Depto.</th>
+-                    <th>Tipo</th>
+-                    <th>Mensaje</th>
+-                    <th>Estado</th>
+-                    <th>Fecha</th>
+-                  </tr>
+-                </thead>
+-                <tbody>
+-                  {feedbacks.map((fb) => (
+-                    <tr key={fb.id} onClick={() => router.push(`feedbacks/${fb.id}`)} className="cursor-pointer hover:bg-base-200">
+-                      <td>{fb.user_email || '—'}</td>
+-                      <td>{fb.department_number || '—'}</td>
+-                      <td>
+-                        <span className={`badge badge-sm ${fb.type === 'reclamo' ? 'badge-error' : 'badge-info'}`}>{fb.type}</span>
+-                      </td>
+-                      <td className="max-w-xs truncate" title={fb.message}>{fb.message}</td>
+-                      <td>
+-                        <span className="badge badge-sm badge-outline">
+-                          {fb.status.charAt(0).toUpperCase() + fb.status.slice(1)}
+-                        </span>
+-                      </td>
+-                      <td>{format(fb.created_at, 'DD/MM HH:mm')}</td>
+-                    </tr>
+-                  ))}
+-                </tbody>
+-              </table>
+-            </div>
+-          </motion.div>
+-        )}
+-        {!loading && feedbacks.length === 0 && (
+-          <div className="text-sm text-base-content/60 mt-4">No hay feedbacks registrados.</div>
+-        )}
+-      </div>
+-      </div>
+-    </div>
+-  )
++      {loading ? <div className="p-6 space-y-3" aria-label="Cargando solicitudes">{[1,2,3].map(key=><div key={key} className="skeleton h-16 w-full rounded-xl"/>)}</div> : error ? <div className="p-8 text-center"><p>No pudimos cargar las solicitudes.</p><button className="btn btn-sm mt-3" onClick={reload}>Reintentar</button></div> : rows.length === 0 ? <div className="p-12 text-center text-base-content/60">No hay solicitudes para estos filtros.</div> :
++        <div className="divide-y divide-base-300">{rows.map(row=><Link key={row.id} href={`/c/${communitySlug}/concierge/feedbacks/${row.id}`} className="flex items-center gap-4 px-5 py-4 hover:bg-base-200/70 transition-colors focus-visible:outline focus-visible:outline-primary">
++          <div className="flex-1 min-w-0 space-y-1"><div className="flex flex-wrap gap-2 text-xs text-base-content/60"><span className="font-semibold">{folio(row)} · {typeLabel(row.type)}</span><span>{categories[row.category] ?? 'Otros'}</span><span>{row.created_at ? format(row.created_at,'DD/MM/YYYY HH:mm') : '—'}</span></div><p className="font-semibold line-clamp-2">{row.message}</p><p className="text-sm text-base-content/60">{names[row.user_id] ?? 'Residente'} · Unidad {units[row.department_id] ?? '—'}</p></div>
++          <span className={`badge badge-sm whitespace-nowrap ${row.status==='resuelto'?'badge-success':row.status==='en_revision'?'badge-info':'badge-warning'}`}>{statusLabel(row.status)}</span><ChevronRight size={18} className="shrink-0 text-base-content/50"/>
++        </Link>)}</div>}
++      {!loading && !error && <footer className="flex items-center justify-between flex-wrap gap-2 border-t border-base-300 p-4"><span className="text-sm text-base-content/60">{count} solicitudes</span><div className="join"><button className="btn btn-sm join-item" disabled={page===0} onClick={()=>setPage(p=>p-1)}>Anterior</button><button className="btn btn-sm join-item" disabled={(page+1)*PAGE_SIZE>=count} onClick={()=>setPage(p=>p+1)}>Siguiente</button></div></footer>}
++    </section>
++  </main>
+ }
+--- a/app/c/[community]/concierge/feedbacks/[id]/page.tsx
++++ b/app/c/[community]/concierge/feedbacks/[id]/page.tsx
+@@ -1,84 +1,98 @@
+ 'use client'
+ 
+-import getUrlImageFromStorage from '@/lib/getUrlImageFromStorage'
++import { useUser } from '@/components/providers/UserProvider'
+ import { supabase } from '@/lib/supabase/browser'
+ import { format } from '@/lib/time'
+-import type { Database } from '@/types/supabase'
+-import { motion } from 'framer-motion'
+-import Image from 'next/image'
++import { categories, folio, statusLabel, typeLabel, type Feedback } from '@/lib/complaint-book'
++import { ArrowLeft, CheckCircle2, Clock, MessageSquare } from 'lucide-react'
++import Link from 'next/link'
+ import { useParams } from 'next/navigation'
+-import { useEffect, useState } from 'react'
+-// Fechas: usar util de tiempo de '@/lib/time' (no usar Date/ISO directos).
++import { useEffect, useRef, useState } from 'react'
++import toast from 'react-hot-toast'
+ 
+-export default function FeedbackDetailPage() {
+-  const { id } = useParams<{ id: string }>()
+-  const [feedback, setFeedback] = useState<any>(null)
+-  const [loading, setLoading] = useState(true)
++export default function ComplaintDetailPage() {
++  const { id } = useParams<{id:string}>()
++  const {communityId, communitySlug} = useUser()
++  return <ComplaintDetail key={`${communityId}:${id}`} id={id} communityId={communityId} communitySlug={communitySlug}/>
++}
+ 
+-  useEffect(() => {
+-    const fetchFeedback = async () => {
+-      type FeedbackDetailedReturn = Database['public']['Functions']['get_feedback_detailed']['Returns']
+-      const { data, error } = await supabase.rpc('get_feedback_detailed')
++function ComplaintDetail({ id, communityId, communitySlug }: {id:string;communityId:string;communitySlug:string}) {
++  const [row,setRow] = useState<Feedback|null>(null)
++  const [loading,setLoading] = useState(true)
++  const [error,setError] = useState(false)
++  const [name,setName] = useState('Residente')
++  const [unit,setUnit] = useState('—')
++  const [notes,setNotes] = useState('')
++  const [image,setImage] = useState<string|null>(null)
++  const [imageError,setImageError] = useState(false)
++  const [saving,setSaving] = useState(false)
++  const [version,setVersion] = useState(0)
++  const inFlight=useRef(false)
+ 
+-      if (error) {
+-        console.error('Error al cargar feedback:', error)
+-        return
+-      }
+-      const typed = data as FeedbackDetailedReturn
+-      const match = typed.find((fb) => fb.id === id)
+-      setFeedback(match)
+-      setLoading(false)
++  useEffect(()=>{
++    if(!communityId) return
++    let live=true
++    const load=async()=>{
++      setLoading(true);setError(false)
++      const {data,error:dbError}=await supabase.from('feedback').select('*').eq('community_id',communityId).eq('id',id).maybeSingle()
++      if(!live)return
++      if(dbError){setError(true);setLoading(false);return}
++      setRow(data);setNotes(data?.resolution_notes ?? '');setLoading(false)
++      if(!data)return
++      const [userResult,unitResult]=await Promise.all([supabase.from('users').select('name').eq('id',data.user_id).maybeSingle(),supabase.from('departments').select('number').eq('id',data.department_id).eq('community_id',communityId).maybeSingle()])
++      if(live){setName(userResult.data?.name ?? 'Residente');setUnit(unitResult.data?.number ?? '—')}
+     }
++    void load().catch(()=>{if(live){setError(true);setLoading(false)}})
++    return()=>{live=false}
++  },[id,communityId,version])
+ 
+-    fetchFeedback()
+-  }, [id])
++  useEffect(()=>{
++    setImage(null);setImageError(false)
++    if(!row?.image_url)return
++    let live=true
++    void supabase.storage.from('feedback-images').createSignedUrl(row.image_url,300).then(({data,error})=>{
++      if(live){if(error||!data)setImageError(true);else setImage(data.signedUrl)}
++    })
++    return()=>{live=false}
++  },[row?.image_url])
+ 
+-  if (loading) return <div className="p-6">Cargando detalle...</div>
+-  if (!feedback) return <div className="p-6 text-error">No se encontró el feedback.</div>
+-
+-  return (
+-    <div className="p-6 max-w-3xl mx-auto">
+-      <motion.div
+-        className="card bg-base-100 shadow-xl border border-base-200"
+-        initial={{ opacity: 0, y: 20 }}
+-        animate={{ opacity: 1, y: 0 }}
+-        transition={{ duration: 0.4 }}
+-      >
+-        <div className="card-body space-y-4">
+-          <h2 className="card-title text-2xl">
+-            Detalle del {feedback.type === 'reclamo' ? 'reclamo' : 'sugerencia'}
+-          </h2>
+-
+-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+-            <div><span className="font-semibold">Residente:</span> {feedback.user_name || '—'}</div>
+-            <div><span className="font-semibold">Comunidad:</span> {feedback.community_name || '—'}</div>
+-            <div><span className="font-semibold">Departamento:</span> {feedback.department_number || '—'}</div>
+-            <div><span className="font-semibold">Fecha:</span> {format(feedback.created_at, 'DD/MM/YYYY HH:mm')}</div>
+-            <div><span className="font-semibold">Estado:</span> <span className="badge badge-outline">{feedback.status}</span></div>
+-            <div><span className="font-semibold">Tipo:</span> <span className={`badge ${feedback.type === 'reclamo' ? 'badge-error' : 'badge-info'}`}>{feedback.type}</span></div>
+-          </div>
+-
+-          <div>
+-            <span className="font-semibold block mb-1">Mensaje:</span>
+-            <div className="p-3 bg-base-200 rounded-lg whitespace-pre-wrap border border-base-300">
+-              {feedback.message}
+-            </div>
+-          </div>
+-
+-          {feedback.image_url && (
+-            <div>
+-              <span className="font-semibold block mb-1">Imagen adjunta:</span>
+-              <Image
+-                src={getUrlImageFromStorage(feedback.image_url, 'feedback-images')}
+-                alt="Imagen adjunta"
+-                width={400}
+-                height={300}
+-                className="rounded-lg border border-base-300 max-w-full"
+-              />
+-            </div>
+-          )}
+-        </div>
+-      </motion.div>
+-    </div>
+-  )
++  const save=async (next:'en_revision'|'resuelto')=>{
++    if(!row||inFlight.current)return
++    if(next==='resuelto'&&notes.trim().length<3){toast.error('Escribe la respuesta de resolución.');return}
++    inFlight.current=true;setSaving(true)
++    try {
++      const {data:{session}}=await supabase.auth.getSession()
++      const result=await fetch('/api/feedback/status',{
++        method:'POST',credentials:'same-origin',
++        headers:{'Content-Type':'application/json',...(session?.access_token?{Authorization:`Bearer ${session.access_token}`}:{})},
++        body:JSON.stringify({id:row.id,communityId,previousStatus:row.status,status:next,notes}),
++      })
++      if(result.status===409){toast.error('La solicitud cambió. Actualiza antes de continuar.');setVersion(v=>v+1);return}
++      const payload=await result.json()
++      if(!result.ok||!payload.row)throw new Error('No se pudo guardar')
++      const updated=payload.row as Feedback
++      setRow(updated);setNotes(updated.resolution_notes??'');toast.success(next==='resuelto'?'Solicitud resuelta':'Solicitud en revisión')
++      if(payload.notification==='failed')toast.error('El cambio se guardó, pero la notificación no pudo enviarse.')
++    } catch {toast.error('No se pudo guardar el cambio.')} finally{inFlight.current=false;setSaving(false)}
++  }
++  const back=`/c/${communitySlug}/concierge/feedbacks`
++  return <main className="mx-auto max-w-4xl px-4 py-7 sm:px-8 space-y-5">
++    <Link href={back} className="btn btn-ghost btn-sm gap-2"><ArrowLeft size={16}/> Libro de reclamos</Link>
++    {loading?<div className="skeleton h-72 w-full rounded-2xl"/>:error?<div className="p-8 rounded-2xl border border-base-300">No pudimos cargar la solicitud. <button className="btn btn-sm" onClick={()=>setVersion(v=>v+1)}>Reintentar</button></div>:!row?<p>No se encontró la solicitud en esta comunidad.</p>:<>
++      <section className="rounded-2xl border border-base-300 bg-base-100 p-6 space-y-5">
++        <header className="flex flex-wrap justify-between items-start gap-3"><div><p className="text-sm text-base-content/60">{typeLabel(row.type)} · {folio(row)}</p><h1 className="text-2xl font-bold">{categories[row.category]??'Otros'}</h1></div><span className={`badge ${row.status==='resuelto'?'badge-success':row.status==='en_revision'?'badge-info':'badge-warning'}`}>{statusLabel(row.status)}</span></header>
++        <dl className="grid grid-cols-2 gap-4 rounded-xl bg-base-200/60 p-4 text-sm"><div><dt className="text-base-content/60">Residente</dt><dd className="font-semibold">{name}</dd></div><div><dt className="text-base-content/60">Unidad</dt><dd className="font-semibold">{unit}</dd></div><div><dt className="text-base-content/60">Ingresado</dt><dd>{row.created_at?format(row.created_at,'DD/MM/YYYY HH:mm'):'—'}</dd></div></dl>
++        <div><h2 className="font-semibold mb-2">Descripción</h2><p className="whitespace-pre-wrap break-words leading-relaxed">{row.message}</p></div>
++        {row.image_url&&<div><h2 className="font-semibold mb-2">Evidencia adjunta</h2>{imageError?<p className="text-sm text-base-content/60">No pudimos mostrar la imagen.</p>:image?<a href={image} target="_blank" rel="noreferrer"><img src={image} alt="Evidencia de la solicitud" className="max-h-80 max-w-full rounded-xl object-contain"/></a>:<div className="skeleton h-32 w-full"/>}</div>}
++      </section>
++      <section className="rounded-2xl border border-base-300 bg-base-100 p-6 space-y-4">
++        <h2 className="font-bold text-lg flex items-center gap-2"><MessageSquare size={20}/> Gestión y respuesta</h2>
++        {row.status==='resuelto'?<><div className="flex items-center gap-2 text-success"><CheckCircle2 size={18}/> Resuelto {row.resolved_at?format(row.resolved_at,'DD/MM/YYYY HH:mm'):''}</div><p className="whitespace-pre-wrap">{row.resolution_notes||'Sin respuesta registrada'}</p></>:<>
++          <label className="block text-sm font-medium" htmlFor="resolution">Respuesta visible para el residente</label>
++          <textarea id="resolution" className="textarea textarea-bordered rounded-xl w-full min-h-32" maxLength={2000} value={notes} onChange={e=>setNotes(e.target.value)} disabled={saving} placeholder="Informa las acciones realizadas y próximos pasos…"/>
++          <div className="flex flex-wrap gap-2 justify-end">{row.status==='pendiente'?<button disabled={saving} onClick={()=>void save('en_revision')} className="btn btn-primary gap-2"><Clock size={16}/> Iniciar revisión</button>:<><button disabled={saving} className="btn btn-ghost" onClick={()=>void save('en_revision')}>Guardar respuesta</button><button disabled={saving||notes.trim().length<3} className="btn btn-primary gap-2" onClick={()=>void save('resuelto')}><CheckCircle2 size={16}/> Marcar resuelto</button></>}</div>
++        </>}
++      </section>
++    </>}
++  </main>
+ }
+--- a/components/resident/sidepanels/FeedbackPanel.tsx
++++ b/components/resident/sidepanels/FeedbackPanel.tsx
+@@ -1,168 +1,106 @@
+ 'use client'
+ 
+ import { useResidentContext } from '@/components/contexts/ResidentContext'
+-import capitalizeFirstLetter from '@/lib/capitalize'
++import { useUser } from '@/components/providers/UserProvider'
++import { supabase } from '@/lib/supabase/browser'
+ import { compressImageToWebP } from '@/lib/compressToWebp'
+-import getUrlImageFromStorage from '@/lib/getUrlImageFromStorage'
+-import { supabase } from '@/lib/supabase/browser'
+-import type { Database } from '@/types/supabase'
+-import { zodResolver } from '@hookform/resolvers/zod'
+-import { AnimatePresence, motion } from 'framer-motion'
+-import { X } from 'lucide-react'
+-import { useState } from 'react'
+-import { useForm } from 'react-hook-form'
++import { categories, folio, statusLabel, typeLabel, type Feedback } from '@/lib/complaint-book'
++import { format } from '@/lib/time'
++import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
++import { ArrowLeft, BookOpen, Plus, X } from 'lucide-react'
++import { useCallback, useEffect, useRef, useState } from 'react'
+ import toast from 'react-hot-toast'
+-import { z } from 'zod'
+ 
+-const schema = z.object({
+-  type: z.enum(['reclamo', 'sugerencia'], {
+-    required_error: 'Debes seleccionar un tipo',
+-  }),
+-  message: z.string().min(10, 'El mensaje es muy corto').max(1000),
+-  image: z.any().optional(),
+-})
++export default function FeedbackPanel(){
++  const {isFeedbackPanelOpen,closePanels}=useResidentContext()
++  const user=useUser()
++  return <ComplaintBook key={`${user.id}:${user.communityId}`} open={isFeedbackPanelOpen} close={closePanels}/>
++}
+ 
+-type FormData = z.infer<typeof schema>
+-
+-export default function FeedbackPanel() {
+-  const {
+-    isFeedbackPanelOpen,
+-    closePanels,
+-  } = useResidentContext()
+-
+-  const {
+-    register,
+-    handleSubmit,
+-    formState: { errors },
+-    setValue,
+-    watch,
+-    reset,
+-  } = useForm<FormData>({ resolver: zodResolver(schema) })
+-
+-  const [loading, setLoading] = useState(false)
+-  const imageFile = watch('image')
+-
+-  const onSubmit = async (data: FormData) => {
+-    setLoading(true)
+-
+-    let image_url: string | undefined = undefined
+-    if (data.image?.[0]) {
+-      const file = await compressImageToWebP(data.image[0])
+-      const filePath = `feedback/${crypto.randomUUID()}.webp`
+-      const { data: uploaded, error } = await supabase.storage
+-        .from('feedback-images')
+-        .upload(filePath, file, { upsert: false, contentType: 'image/webp' })
+-      if (error) {
+-        toast.error('No se pudo subir la imagen')
+-        setLoading(false)
+-        return
++function ComplaintBook({open,close}:{open:boolean;close:()=>void}){
++  const {id,communityId,communityName,userDepartments}=useUser()
++  const units=userDepartments.filter(unit=>unit.community_id===communityId)
++  const reduce=useReducedMotion()
++  const [rows,setRows]=useState<Feedback[]>([])
++  const [loading,setLoading]=useState(false)
++  const [readError,setReadError]=useState(false)
++  const [page,setPage]=useState(0)
++  const [more,setMore]=useState(false)
++  const [mode,setMode]=useState<'history'|'form'|'detail'>('history')
++  const [selected,setSelected]=useState<Feedback|null>(null)
++  const [selectedImage,setSelectedImage]=useState<string|null>(null)
++  const [imageError,setImageError]=useState(false)
++  const [type,setType]=useState<'reclamo'|'sugerencia'>('reclamo')
++  const [category,setCategory]=useState('otros')
++  const [unit,setUnit]=useState('')
++  const [message,setMessage]=useState('')
++  const [file,setFile]=useState<File|null>(null)
++  const [error,setError]=useState('')
++  const [saving,setSaving]=useState(false)
++  const attempt=useRef<{id:string;path:string|null;uploaded:boolean}|null>(null)
++  const busy=useRef(false)
++  const request=useRef(0)
++  const load=useCallback(async(offset=0)=>{
++    if(!communityId||!id)return
++    const version=++request.current;setLoading(true);setReadError(false)
++    try{
++      const {data,error}=await supabase.from('feedback').select('*').eq('community_id',communityId).eq('user_id',id).order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+25)
++      if(error)throw error
++      if(version!==request.current)return
++      const items=(data??[]).slice(0,25)
++      setRows(old=>offset?[...old,...items.filter(item=>!old.some(row=>row.id===item.id))]:items);setMore((data?.length??0)>25);setPage(offset+items.length)
++    }catch{if(version===request.current)setReadError(true)}finally{if(version===request.current)setLoading(false)}
++  },[id,communityId])
++  useEffect(()=>{if(open){void load();setMode('history')}return()=>{request.current++}},[open,load])
++  useEffect(()=>{
++    setSelectedImage(null);setImageError(false);if(mode!=='detail'||!selected?.image_url)return
++    let live=true
++    void supabase.storage.from('feedback-images').createSignedUrl(selected.image_url,300).then(({data,error})=>{if(live){if(error||!data)setImageError(true);else setSelectedImage(data.signedUrl)}})
++    return()=>{live=false}
++  },[selected,mode])
++  const start=()=>{setUnit(previous=>units.some(u=>u.department_id===previous)?previous:units.length===1?units[0].department_id:'');setMode('form')}
++  const submit=async()=>{
++    if(busy.current||!id||!communityId)return
++    if(!units.some(u=>u.department_id===unit)){setError('Selecciona tu unidad.');return}
++    if(message.trim().length<10||message.trim().length>1000){setError('Escribe entre 10 y 1000 caracteres.');return}
++    busy.current=true;setSaving(true);setError('')
++    try{
++      if(!attempt.current)attempt.current={id:crypto.randomUUID(),path:file?`${id}/${crypto.randomUUID()}.webp`:null,uploaded:false}
++      const pending=attempt.current
++      const {data:existing,error:lookupError}=await supabase.from('feedback').select('*').eq('id',pending.id).eq('community_id',communityId).eq('user_id',id).maybeSingle()
++      if(lookupError)throw lookupError
++      let saved=existing
++      if(!saved){
++        if(file&&pending.path&&!pending.uploaded){
++          const compressed=await compressImageToWebP(file)
++          const {error:uploadError}=await supabase.storage.from('feedback-images').upload(pending.path,compressed,{contentType:'image/webp',upsert:false})
++          if(uploadError){const {data,error}=await supabase.storage.from('feedback-images').createSignedUrl(pending.path,60);if(error||!data)throw uploadError}
++          pending.uploaded=true
++        }
++        const {data,error}=await supabase.from('feedback').insert({id:pending.id,user_id:id,community_id:communityId,department_id:unit,type,category,message:message.trim(),image_url:pending.path}).select('*').single()
++        if(error)throw error
++        saved=data
+       }
+-      image_url = uploaded?.path ?? undefined
+-    }
+-
+-    type InsertFeedbackArgs = Database['public']['Functions']['insert_feedback']['Args']
+-    const args: InsertFeedbackArgs = {
+-      _type: data.type,
+-      _message: data.message,
+-      _image_url: image_url ?? undefined
+-    }
+-    const { data: feedbackArray, error: rpcError } = await supabase.rpc('insert_feedback', args)
+-
+-    if (rpcError) {
+-      toast.error('Error al enviar el mensaje')
+-      console.error(rpcError)
+-    } else {
+-      const feedback = feedbackArray?.[0]
+-      toast.success('Tu mensaje ha sido enviado')
+-      fetch('/api/notify-resident', {
+-        method: 'POST',
+-        credentials: 'same-origin',
+-        headers: { 'Content-Type': 'application/json' },
+-        body: JSON.stringify({
+-          residentEmails: [feedback.user_email],
+-          type: 'feedback-created',
+-          data: {
+-            residentName: capitalizeFirstLetter(feedback.user_name.split(' ')[0]),
+-            type: feedback.type,
+-            message: feedback.message,
+-            created_at: feedback.created_at,
+-            image_url: feedback.image_url
+-              ? getUrlImageFromStorage(feedback.image_url, 'feedback-images')
+-              : null,
+-            communityName: feedback.community_name,
+-            feedbackId: feedback.id,
+-          }
+-        })
+-      })
+-      reset()
+-      closePanels()
+-    }
+-
+-    setLoading(false)
++      setSelected(saved);setMode('detail');setMessage('');setFile(null);setCategory('otros');setType('reclamo');attempt.current=null;void load();toast.success(`Solicitud ${folio(saved)} registrada`)
++    }catch{setError('No pudimos confirmar el envío. Reintenta sin crear otra solicitud.')}finally{busy.current=false;setSaving(false)}
+   }
+-
+-  return (
+-    <AnimatePresence>
+-      {isFeedbackPanelOpen && (
+-        <motion.div
+-          className="fixed top-0 right-0 h-full w-full max-w-md bg-white shadow-lg z-50 p-6 overflow-y-auto"
+-          initial={{ x: '100%' }}
+-          animate={{ x: 0 }}
+-          exit={{ x: '100%' }}
+-          transition={{ type: 'spring', stiffness: 300, damping: 30 }}
+-        >
+-          <div className="flex justify-between items-center mb-4">
+-            <h2 className="text-xl font-semibold">Nuevo mensaje</h2>
+-            <button onClick={closePanels}>
+-              <X />
+-            </button>
+-          </div>
+-
+-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+-            <div>
+-              <label className="label">
+-                <span className="label-text">Tipo de mensaje</span>
+-              </label>
+-              <select className="select select-bordered w-full" {...register('type')}>
+-                <option value="">Selecciona</option>
+-                <option value="reclamo">Reclamo</option>
+-                <option value="sugerencia">Sugerencia</option>
+-              </select>
+-              {errors.type && <p className="text-error text-sm">{errors.type.message}</p>}
+-            </div>
+-
+-            <div>
+-              <label className="label">
+-                <span className="label-text">Mensaje</span>
+-              </label>
+-              <textarea
+-                className="textarea textarea-bordered w-full h-32"
+-                {...register('message')}
+-                placeholder="Escribe tu mensaje..."
+-              />
+-              {errors.message && <p className="text-error text-sm">{errors.message.message}</p>}
+-            </div>
+-
+-            <div>
+-              <label className="label">
+-                <span className="label-text">Imagen (opcional)</span>
+-              </label>
+-              <input type="file" accept="image/*" {...register('image')} className="file-input w-full" />
+-              {imageFile?.[0] && (
+-                <p className="text-sm mt-1">📎 {imageFile[0].name}</p>
+-              )}
+-            </div>
+-
+-            <button
+-              type="submit"
+-              className="btn btn-primary w-full"
+-              disabled={loading}
+-            >
+-              {loading ? 'Enviando...' : 'Enviar'}
+-            </button>
+-          </form>
+-        </motion.div>
+-      )}
+-    </AnimatePresence>
+-  )
++  const discard=()=>{
++    if(attempt.current?.path)void supabase.storage.from('feedback-images').remove([attempt.current.path])
++    setMessage('');setFile(null);attempt.current=null;setError('');setMode('history');void load()
++  }
++  return <AnimatePresence>{open&&<motion.aside role="dialog" aria-modal="true" aria-label="Libro de reclamos" className="fixed inset-y-0 right-0 z-50 w-full max-w-md overflow-y-auto bg-base-100 shadow-2xl p-5 space-y-5" initial={{x:reduce?0:'100%',opacity:0}} animate={{x:0,opacity:1}} exit={{x:reduce?0:'100%',opacity:0}} transition={{duration:reduce?0.12:0.23,ease:[0.23,1,0.32,1]}}>
++    <header className="flex items-center gap-3">{mode!=='history'&&<button className="btn btn-circle btn-ghost btn-sm" aria-label="Volver al historial" disabled={saving} onClick={()=>{setMode('history');void load()}}><ArrowLeft size={18}/></button>}<div className="flex-1"><h2 className="text-xl font-bold">{mode==='history'?'Libro de reclamos':mode==='form'?'Nueva solicitud':'Detalle de solicitud'}</h2><p className="text-sm text-base-content/60">{communityName}</p></div><button className="btn btn-circle btn-ghost btn-sm" aria-label="Cerrar" disabled={saving} onClick={close}><X size={20}/></button></header>
++    {mode==='history'&&<><section className="rounded-2xl bg-primary text-primary-content p-5 space-y-3"><BookOpen size={26}/><h3 className="text-lg font-bold">Tu voz en la comunidad</h3><p className="text-sm">Envía reclamos y sugerencias y consulta su seguimiento.</p><button className="btn btn-block rounded-full" onClick={start}><Plus size={18}/> Nueva solicitud</button></section><div className="flex items-center justify-between"><h3 className="font-bold">Mis solicitudes</h3><button className="btn btn-ghost btn-sm" onClick={()=>void load()} disabled={loading}>Actualizar</button></div>{readError&&<p className="text-error text-sm">No pudimos cargar el historial.</p>}{loading&&!rows.length&&<div className="skeleton h-24 w-full"/>}{!loading&&!readError&&!rows.length&&<p className="text-base-content/60">Aún no tienes solicitudes.</p>}{rows.map(row=><button key={row.id} onClick={()=>{setSelected(row);setMode('detail')}} className="w-full text-left rounded-2xl border border-base-300 p-4 hover:bg-base-200 transition-colors space-y-2"><div className="flex justify-between gap-2 text-xs"><span>{folio(row)} · {typeLabel(row.type)}</span><span className="badge badge-outline">{statusLabel(row.status)}</span></div><p className="font-semibold line-clamp-2">{row.message}</p><p className="text-xs text-base-content/60">{row.created_at?format(row.created_at,'DD/MM/YYYY'):'—'}</p></button>)}{more&&<button className="btn btn-block btn-ghost" disabled={loading} onClick={()=>void load(page)}>Ver más</button>}</>}
++    {mode==='form'&&<><p className="text-sm text-base-content/60">Para emergencias, contacta directamente a conserjería.</p>{attempt.current?<div className="rounded-xl bg-base-200 p-4 space-y-2"><p className="font-semibold">Envío pendiente de confirmación</p><p>{message}</p></div>:<>
++      <div className="join w-full">{(['reclamo','sugerencia'] as const).map(value=><button key={value} className={`btn join-item flex-1 ${type===value?'btn-primary':'btn-outline'}`} aria-pressed={type===value} onClick={()=>setType(value)}>{typeLabel(value)}</button>)}</div>
++      <h3 className="font-medium">Unidad</h3><div className="flex flex-wrap gap-2">{units.map(item=><button key={item.department_id} aria-pressed={unit===item.department_id} className={`btn btn-sm rounded-full ${unit===item.department_id?'btn-primary':'btn-outline'}`} onClick={()=>setUnit(item.department_id)}>Unidad {item.department}</button>)}</div>
++      {!units.length&&<p className="text-sm text-error">No hay unidades asociadas.</p>}
++      <h3 className="font-medium">Categoría</h3><div className="flex flex-wrap gap-2">{Object.entries(categories).map(([key,label])=><button key={key} aria-pressed={category===key} className={`btn btn-sm rounded-full ${category===key?'btn-primary':'btn-outline'}`} onClick={()=>setCategory(key)}>{label}</button>)}</div>
++      <label htmlFor="complaint-message" className="font-medium">Descripción</label><textarea id="complaint-message" className="textarea textarea-bordered w-full rounded-xl min-h-32" value={message} onChange={e=>setMessage(e.target.value)} maxLength={1000} placeholder="Describe lo ocurrido…"/><div className="text-xs text-base-content/60">{message.trim().length}/1000</div>
++      <label className="btn btn-outline btn-block rounded-xl cursor-pointer">{file?file.name:'Adjuntar imagen (opcional)'}<input type="file" accept="image/*" className="sr-only" onChange={e=>{const next=e.target.files?.[0];if(next&&next.type.startsWith('image/')&&next.size<=8*1024*1024){setFile(next);setError('')}else if(next)setError('Selecciona una imagen de hasta 8 MB.')}}/></label>{file&&<button className="btn btn-ghost btn-sm" onClick={()=>setFile(null)}>Quitar imagen</button>}
++    </>}{error&&<p role="alert" className="text-error text-sm">{error}</p>}<button className="btn btn-primary btn-block rounded-full" disabled={saving||!unit} onClick={()=>void submit()}>{saving?'Registrando…':attempt.current?'Reintentar envío':'Registrar solicitud'}</button><button className="btn btn-ghost btn-block" disabled={saving} onClick={discard}>Descartar borrador</button></>}
++    {mode==='detail'&&selected&&<section className="rounded-2xl border border-base-300 p-4 space-y-4"><div className="flex justify-between gap-2"><span className="font-semibold">{folio(selected)} · {typeLabel(selected.type)}</span><span className="badge badge-outline">{statusLabel(selected.status)}</span></div><p className="text-sm text-base-content/60">{categories[selected.category]??'Otros'} · {selected.created_at?format(selected.created_at,'DD/MM/YYYY HH:mm'):'—'}</p><p className="whitespace-pre-wrap">{selected.message}</p>{selected.image_url&&(imageError?<p className="text-sm">No pudimos mostrar el adjunto.</p>:selectedImage?<img src={selectedImage} className="rounded-xl max-h-64 w-full object-contain" alt="Evidencia adjunta"/>:<div className="skeleton h-32"/>)}
++      <div className="rounded-xl bg-base-200 p-4 space-y-2"><h3 className="font-bold">Respuesta de administración</h3><p className="whitespace-pre-wrap text-sm">{selected.resolution_notes??'Todavía no hay una respuesta.'}</p>{selected.resolved_at&&<p className="text-xs">{format(selected.resolved_at,'DD/MM/YYYY HH:mm')}</p>}</div>
++    </section>}
++  </motion.aside>}</AnimatePresence>
+ }
+--- /dev/null
++++ b/lib/complaint-book.ts
+@@ -0,0 +1,6 @@
++import type { Database } from '@/types/supabase'
++export type Feedback = Database['public']['Tables']['feedback']['Row']
++export const categories: Record<string,string> = {convivencia:'Convivencia',seguridad:'Seguridad',mantenimiento:'Mantenimiento',aseo:'Aseo',administracion:'Administración',otros:'Otros'}
++export function folio(row: Feedback) { return `#${String(row.folio).padStart(5,'0')}` }
++export function statusLabel(value: string) { return ({pendiente:'Pendiente',en_revision:'En revisión',resuelto:'Resuelto'} as Record<string,string>)[value] ?? value }
++export function typeLabel(value:string) { return value==='reclamo'?'Reclamo':'Sugerencia' }
+--- a/app/c/[community]/concierge/layout.tsx
++++ b/app/c/[community]/concierge/layout.tsx
+@@ -221,7 +221,7 @@
+             icon: ClipboardList,
+             children: [
+               { label: "Encuestas", path: "surveys" },
+-              { label: "Reclamos y sugerencias", path: "feedbacks" },
++              { label: "Libro de reclamos", path: "feedbacks" },
+               { label: "Documentos", path: "documents" },
+               { label: "Reportes operativos", path: "reports" },
+             ],
+--- a/components/resident/sidepanels/UserMenuPanel.jsx
++++ b/components/resident/sidepanels/UserMenuPanel.jsx
+@@ -82,7 +82,7 @@
+         <motion.li initial={{ x: 20, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ delay: 0.05 }}>
+           <button onClick={handleFeedback} className="flex items-center gap-2">
+             <Lightbulb className="w-4 h-4" />
+-            Realizar una sugerencia
++            Libro de reclamos
+           </button>
+         </motion.li>
+         {hasMultipleCommunities && (
+--- a/types/supabase.ts
++++ b/types/supabase.ts
+@@ -1748,6 +1748,8 @@
+       };
+       feedback: {
+         Row: {
++          category: string;
++          folio: number;
+           community_id: string;
+           created_at: string | null;
+           department_id: string;
+@@ -1762,6 +1764,8 @@
+           user_id: string;
+         };
+         Insert: {
++          category?: string;
++          folio?: never;
+           community_id: string;
+           created_at?: string | null;
+           department_id: string;
+@@ -1776,6 +1780,8 @@
+           user_id: string;
+         };
+         Update: {
++          category?: string;
++          folio?: never;
+           community_id?: string;
+           created_at?: string | null;
+           department_id?: string;
+--- a/lib/assistant/skills/community.ts
++++ b/lib/assistant/skills/community.ts
+@@ -88,7 +88,7 @@
+ export const getMyFeedbacksSkill: AssistantSkill = {
+   name: 'get_my_feedbacks',
+   description:
+-    'Consulta los reclamos y sugerencias enviados SOLO por el usuario actual o sus unidades, junto a su estado y respuesta de administración.',
++    'Consulta los reclamos y sugerencias enviados SOLO por el usuario actual, junto a su estado y respuesta de administración.',
+   parameters: {
+     type: 'object',
+     properties: {
+@@ -103,7 +103,6 @@
+   execute: async (args, ctx, supabase) => {
+     const statusFilter =
+       typeof args.status === 'string' && args.status.trim() ? args.status.trim().toLowerCase() : ''
+-    const unitIds = ctx.units.map((u) => u.id)
+     const unitMap = new Map(ctx.units.map((u) => [u.id, u.number]))
+ 
+     let query = supabase
+@@ -113,11 +112,7 @@
+       .order('created_at', { ascending: false })
+       .limit(15)
+ 
+-    if (unitIds.length > 0) {
+-      query = query.or(`user_id.eq.${ctx.userId},department_id.in.(${unitIds.join(',')})`)
+-    } else {
+-      query = query.eq('user_id', ctx.userId)
+-    }
++    query = query.eq('user_id', ctx.userId)
+ 
+     const { data, error } = await query
+     if (error) {
+@@ -147,7 +142,7 @@
+ export const getCommunityFeedbacksSkill: AssistantSkill = {
+   name: 'get_community_feedbacks',
+   description:
+-    'Consulta reclamos y sugerencias de la comunidad (pendientes, en proceso o resueltos), opcionalmente filtrados por tipo o estado. Solo para conserjes, administradores y comité.',
++    'Consulta reclamos y sugerencias de la comunidad (pendientes, en proceso o resueltos), opcionalmente filtrados por tipo o estado. Solo para conserjes y administradores autorizados.',
+   parameters: {
+     type: 'object',
+     properties: {
+@@ -163,9 +158,9 @@
+     },
+     additionalProperties: false,
+   },
+-  isAllowed: (ctx) => isStaffOrCommittee(ctx.role, ctx.isCommittee),
++  isAllowed: (ctx) => ['concierge', 'community_admin', 'admin'].includes(ctx.role),
+   execute: async (args, ctx, supabase) => {
+-    if (!isStaffOrCommittee(ctx.role, ctx.isCommittee)) {
++    if (!['concierge', 'community_admin', 'admin'].includes(ctx.role)) {
+       return {
+         ok: false,
+         error: 'No tienes permisos para consultar reclamos y sugerencias de la comunidad.',
+--- /dev/null
++++ b/app/api/feedback/status/route.ts
+@@ -0,0 +1,52 @@
++import { createServerRouteSupabaseClient } from '@/lib/supabase/server'
++import { supabaseAdmin } from '@/lib/supabase-admin'
++import { sendNotification } from '@/lib/onesignal'
++import { NextResponse } from 'next/server'
++
++const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
++
++export async function POST(req: Request) {
++  // RLS authorizes the mutation; recipient and status come from the saved row, not the request.
++  const client = await createServerRouteSupabaseClient()
++  const token = req.headers.get('authorization')?.match(/^Bearer (.+)$/i)?.[1]
++  const { data: { user } } = await client.auth.getUser(token)
++  if (!user) return NextResponse.json({error:'No autorizado'}, {status:401})
++  const body = await req.json().catch(()=>null)
++  if (!body || typeof body.id !== 'string' || !uuid.test(body.id) ||
++      typeof body.communityId !== 'string' || !uuid.test(body.communityId) ||
++      !['pendiente','en_revision'].includes(body.previousStatus) ||
++      !['en_revision','resuelto'].includes(body.status) ||
++      typeof body.notes !== 'string' || body.notes.length > 2000 ||
++      (body.status === 'resuelto' && body.notes.trim().length < 3))
++    return NextResponse.json({error:'Solicitud inválida'}, {status:400})
++  const {data:row,error}=await client.from('feedback').update({
++    status:body.status,resolution_notes:body.notes.trim()||null,
++  }).eq('id',body.id).eq('community_id',body.communityId).eq('status',body.previousStatus).select('*').maybeSingle()
++  if(error) return NextResponse.json({error:'No se pudo guardar el cambio'}, {status:400})
++  if(!row) return NextResponse.json({error:'Solicitud no disponible o modificada'}, {status:409})
++  let notification: 'sent'|'skipped'|'failed'='skipped'
++  if(body.previousStatus!==row.status){
++    try {
++      const [profile,membership]=await Promise.all([
++        supabaseAdmin.from('users').select('id,accepts_notifications').eq('id',row.user_id).eq('active',true).maybeSingle(),
++        supabaseAdmin.from('user_communities').select('id').eq('user_id',row.user_id).eq('community_id',row.community_id).limit(1),
++      ])
++      if(profile.error||membership.error)throw new Error('Recipient unavailable')
++      if(profile.data?.accepts_notifications&&membership.data?.length){
++        const {data: players,error: playersError}=await supabaseAdmin.from('onesignal_players').select('player_id').eq('user_id',row.user_id)
++        if(playersError)throw playersError
++        const ids=[...new Set((players??[]).map(p=>p.player_id).filter(Boolean))]
++        if(ids.length){
++          const result=await sendNotification(
++            {en: 'Hay una actualización en tu libro de reclamos.'},
++            {en: 'Visitme · Solicitud actualizada'},
++            {include_player_ids: ids,app_url:'visitme://',web_url:'https://app.visitme.cl',data:{type:'feedback_status_changed',route:'feedback',community_id:row.community_id}},
++          )
++          notification=result?.id&&!result?.errors?'sent':'failed'
++        }
++      }
++    } catch { notification='failed' }
++  }
++  // State is already committed; a delivery failure must never cause a repeated mutation.
++  return NextResponse.json({row,notification})
++}
+--- a/lib/assistant/assistant.test.ts
++++ b/lib/assistant/assistant.test.ts
+@@ -121,7 +121,7 @@
+     expect(names).toContain('get_community_parcels')
+     expect(names).toContain('get_parcel_stats')
+     expect(names).toContain('get_community_reservations')
+-    expect(names).toContain('get_community_feedbacks')
++    expect(names).not.toContain('get_community_feedbacks')
+     expect(names).toContain('get_visitor_parking_availability')
+     expect(names).toContain('create_visit')
+     expect(names).toContain('search_community_documents')
+--- /dev/null
++++ b/supabase/migrations/20261230135344_complaint_book_security.sql
+@@ -0,0 +1,172 @@
++-- Shared database migration. Deploy together with updated private attachment readers.
++begin;
++
++alter table public.feedback enable row level security;
++alter table public.feedback add column if not exists category text not null default 'otros';
++alter table public.feedback add column if not exists folio bigint generated always as identity;
++alter table public.feedback add constraint feedback_category_check
++  check (category in ('convivencia','seguridad','mantenimiento','aseo','administracion','otros'));
++create unique index if not exists feedback_folio_idx on public.feedback(folio);
++create index if not exists feedback_community_created_idx on public.feedback(community_id, created_at desc, id);
++create index if not exists feedback_owner_created_idx on public.feedback(user_id, community_id, created_at desc, id);
++create index if not exists feedback_image_idx on public.feedback(image_url) where image_url is not null;
++
++-- Only the current authenticated user's permissions are evaluated.
++create schema if not exists visitme_feedback;
++revoke all on schema visitme_feedback from public;
++grant usage on schema visitme_feedback to authenticated;
++
++create function visitme_feedback.is_staff(p_community uuid)
++returns boolean language sql stable security definer set search_path = ''
++as $$
++  select exists (
++    select 1 from public.users u join public.user_communities uc on uc.user_id = u.id
++    where u.id = auth.uid() and u.active is true and uc.community_id = p_community
++      and u.role in ('concierge','community_admin','admin','super_admin')
++  );
++$$;
++create function visitme_feedback.is_member(p_community uuid)
++returns boolean language sql stable security definer set search_path = ''
++as $$
++  select exists (
++    select 1 from public.users u join public.user_communities uc on uc.user_id = u.id
++    where u.id = auth.uid() and u.active is true and uc.community_id = p_community
++  );
++$$;
++create function visitme_feedback.owns_unit(p_community uuid, p_unit uuid)
++returns boolean language sql stable security definer set search_path = ''
++as $$
++  select visitme_feedback.is_member(p_community) and exists (
++    select 1 from public.user_departments ud join public.departments d on d.id = ud.department_id
++    where ud.user_id = auth.uid() and ud.active is true and ud.community_id = p_community
++      and d.community_id = p_community and ud.department_id = p_unit
++  );
++$$;
++revoke all on function visitme_feedback.is_staff(uuid), visitme_feedback.is_member(uuid), visitme_feedback.owns_unit(uuid,uuid) from public;
++grant execute on function visitme_feedback.is_staff(uuid), visitme_feedback.is_member(uuid), visitme_feedback.owns_unit(uuid,uuid) to authenticated;
++
++create function visitme_feedback.owns_image(p_name text)
++returns boolean language sql stable security definer set search_path = ''
++as $$
++  select exists (select 1 from storage.objects o where o.bucket_id = 'feedback-images'
++    and o.name = p_name and o.owner_id = auth.uid()::text);
++$$;
++create function visitme_feedback.can_cleanup_image(p_name text)
++returns boolean language sql stable security definer set search_path = ''
++as $$
++  select visitme_feedback.owns_image(p_name) and not exists (
++    select 1 from public.feedback f where f.image_url = p_name
++  );
++$$;
++revoke all on function visitme_feedback.owns_image(text), visitme_feedback.can_cleanup_image(text) from public;
++grant execute on function visitme_feedback.owns_image(text), visitme_feedback.can_cleanup_image(text) to authenticated;
++
++drop policy if exists "Concierges can view feedbacks from their community" on public.feedback;
++drop policy if exists "Residents can view own feedback" on public.feedback;
++drop policy if exists "Residents can insert feedback" on public.feedback;
++drop policy if exists "Residents can update own pending feedback" on public.feedback;
++
++create policy feedback_select_scoped on public.feedback for select to authenticated
++using ((user_id = (select auth.uid()) and visitme_feedback.is_member(community_id)) or visitme_feedback.is_staff(community_id));
++
++create policy feedback_insert_own_unit on public.feedback for insert to authenticated
++with check (user_id = (select auth.uid()) and visitme_feedback.owns_unit(community_id, department_id)
++  and status = 'pendiente' and resolved_at is null and resolved_by is null and resolution_notes is null
++  and char_length(btrim(message)) between 10 and 1000
++  and (image_url is null or visitme_feedback.owns_image(image_url)));
++
++create policy feedback_staff_update on public.feedback for update to authenticated
++using (visitme_feedback.is_staff(community_id)) with check (visitme_feedback.is_staff(community_id));
++
++-- Clients cannot rewrite the report, impersonate staff or delete an entry.
++revoke all on public.feedback from anon;
++revoke insert, update, delete, truncate on public.feedback from authenticated;
++grant select on public.feedback to authenticated;
++grant insert(id, user_id, community_id, department_id, type, message, image_url, category, status) on public.feedback to authenticated;
++grant update(status, resolution_notes) on public.feedback to authenticated;
++
++create function visitme_feedback.stamp_resolution()
++returns trigger language plpgsql set search_path = ''
++as $$
++begin
++  if old.status = 'resuelto' or (old.status = 'en_revision' and new.status = 'pendiente')
++     or (old.status = 'pendiente' and new.status = 'resuelto') then
++    raise exception 'Transición de estado no permitida';
++  end if;
++  if new.status = 'pendiente' then
++    if new.resolution_notes is not null then raise exception 'Primero inicia la revisión'; end if;
++  elsif new.status = 'resuelto' then
++    if char_length(coalesce(btrim(new.resolution_notes), '')) < 3 then
++      raise exception 'Debes registrar la respuesta de resolución';
++    end if;
++    new.resolved_by := auth.uid();
++    new.resolved_at := now();
++  end if;
++  if char_length(coalesce(new.resolution_notes, '')) > 2000 then
++    raise exception 'Respuesta demasiado extensa';
++  end if;
++  return new;
++end;
++$$;
++create trigger feedback_stamp_resolution before update of status, resolution_notes on public.feedback
++for each row execute function visitme_feedback.stamp_resolution();
++
++-- Existing legacy RPC: keep single-unit callers working without silently picking a wrong unit.
++create or replace function public.insert_feedback(_type text, _message text, _image_url text default null)
++returns table(id uuid, user_id uuid, user_name text, user_email text, community_id uuid, community_name text, department_id uuid, type text, message text, image_url text, created_at timestamptz)
++language plpgsql security invoker set search_path = ''
++as $$
++declare
++  _uid uuid := auth.uid();
++  _community uuid;
++  _unit uuid;
++  _new_id uuid;
++begin
++  if (select count(*) from public.user_departments ud where ud.user_id = _uid and ud.active is true) <> 1 then
++    raise exception 'Selecciona una unidad en la versión actualizada de Visitme';
++  end if;
++  select ud.community_id, ud.department_id into _community, _unit
++  from public.user_departments ud where ud.user_id = _uid and ud.active is true;
++  insert into public.feedback(user_id,community_id,department_id,type,message,image_url)
++  values (_uid,_community,_unit,_type,btrim(_message),_image_url)
++  returning feedback.id into _new_id;
++  return query select f.id,f.user_id,u.name,u.email,f.community_id,c.name,f.department_id,f.type,f.message,f.image_url,f.created_at
++  from public.feedback f join public.users u on u.id=f.user_id join public.communities c on c.id=f.community_id
++  where f.id=_new_id;
++end;
++$$;
++revoke execute on function public.insert_feedback(text,text,text) from public, anon;
++grant execute on function public.insert_feedback(text,text,text) to authenticated;
++
++-- Existing BO function must never bypass the new row policies.
++alter view public.view_feedback_detailed set (security_invoker = true);
++alter function public.get_feedback_detailed() security invoker;
++alter function public.get_feedback_detailed() set search_path = public, pg_temp;
++revoke execute on function public.get_feedback_detailed() from public, anon;
++grant execute on function public.get_feedback_detailed() to authenticated;
++
++-- Keep old paths, but protect files even against other broad storage policies.
++update storage.buckets set public = false where id = 'feedback-images';
++
++create policy feedback_storage_anon_guard on storage.objects as restrictive for all to anon
++using (bucket_id <> 'feedback-images') with check (bucket_id <> 'feedback-images');
++create policy feedback_storage_read_guard on storage.objects as restrictive for select to authenticated
++using (bucket_id <> 'feedback-images' or owner_id = (select auth.uid())::text or exists (
++  select 1 from public.feedback f where f.image_url = name
++));
++create policy feedback_storage_insert_guard on storage.objects as restrictive for insert to authenticated
++with check (bucket_id <> 'feedback-images' or owner_id = (select auth.uid())::text);
++create policy feedback_storage_update_guard on storage.objects as restrictive for update to authenticated
++using (bucket_id <> 'feedback-images') with check (bucket_id <> 'feedback-images');
++create policy feedback_storage_delete_guard on storage.objects as restrictive for delete to authenticated
++using (bucket_id <> 'feedback-images' or visitme_feedback.can_cleanup_image(name));
++create policy feedback_storage_read on storage.objects for select to authenticated
++using (bucket_id = 'feedback-images' and (owner_id = (select auth.uid())::text or exists (
++  select 1 from public.feedback f where f.image_url = name
++)));
++create policy feedback_storage_insert on storage.objects for insert to authenticated
++with check (bucket_id = 'feedback-images' and owner_id = (select auth.uid())::text);
++create policy feedback_storage_cleanup on storage.objects for delete to authenticated
++using (bucket_id = 'feedback-images' and visitme_feedback.can_cleanup_image(name));
++
++commit;
+--- /dev/null
++++ b/scripts/test-complaint-book.sql
+@@ -0,0 +1,131 @@
++-- Run only in a new throwaway PostgreSQL 15+ database named visitme_feedback_test.
++-- psql -X -v ON_ERROR_STOP=1 -d visitme_feedback_test -f scripts/test-complaint-book.sql
++\set ON_ERROR_STOP on
++select current_database() = 'visitme_feedback_test' as dedicated_test_db \gset
++\if :dedicated_test_db
++\else
++  \echo 'Refusing to run outside visitme_feedback_test'
++  \quit 1
++\endif
++
++do $$ begin
++  if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated; end if;
++  if not exists(select 1 from pg_roles where rolname='anon') then create role anon; end if;
++end $$;
++create schema auth;
++create schema storage;
++create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
++grant usage on schema auth,storage to authenticated,anon;
++grant execute on function auth.uid() to authenticated,anon;
++create table public.users(id uuid primary key,name text,email text,active boolean,role text);
++create table public.communities(id uuid primary key,name text);
++create table public.departments(id uuid primary key,community_id uuid,number text);
++create table public.user_communities(user_id uuid,community_id uuid);
++create table public.user_departments(user_id uuid,community_id uuid,department_id uuid,active boolean);
++create table public.feedback(
++  id uuid primary key default gen_random_uuid(), user_id uuid not null, community_id uuid not null, department_id uuid not null,
++  type text not null check(type in ('reclamo','sugerencia')), message text not null,image_url text,
++  status text not null default 'pendiente' check(status in ('pendiente','en_revision','resuelto')),
++  resolved_by uuid,resolved_at timestamptz,resolution_notes text,created_at timestamptz default now()
++);
++create table storage.buckets(id text primary key,public boolean);
++create table storage.objects(bucket_id text,name text,owner_id text,primary key(bucket_id,name));
++insert into storage.buckets values('feedback-images',true),('other',true);
++alter table storage.objects enable row level security;
++create policy deliberately_broad on storage.objects for all to public using(true) with check(true);
++grant all on storage.objects to authenticated,anon;
++alter table public.feedback enable row level security;
++create policy "Concierges can view feedbacks from their community" on public.feedback for select using(true);
++create policy "Residents can view own feedback" on public.feedback for select using(user_id=auth.uid());
++create policy "Residents can insert feedback" on public.feedback for insert with check(user_id=auth.uid());
++create policy "Residents can update own pending feedback" on public.feedback for update using(user_id=auth.uid());
++create view public.view_feedback_detailed as select * from public.feedback;
++create function public.get_feedback_detailed() returns setof public.view_feedback_detailed language sql security definer as $$ select * from public.view_feedback_detailed $$;
++grant all on public.feedback, public.view_feedback_detailed to authenticated,anon;
++grant select on public.users,public.communities,public.departments,public.user_communities,public.user_departments to authenticated;
++
++insert into public.users values
++('00000000-0000-0000-0000-000000000001','Owner','a@example.test',true,'resident'),
++('00000000-0000-0000-0000-000000000002','Neighbor','b@example.test',true,'resident'),
++('00000000-0000-0000-0000-000000000003','Staff','c@example.test',true,'concierge'),
++('00000000-0000-0000-0000-000000000004','Other staff','d@example.test',true,'concierge');
++insert into public.communities values('10000000-0000-0000-0000-000000000001','A'),('10000000-0000-0000-0000-000000000002','B');
++insert into public.departments values('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','101'),
++('20000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000001','102'),
++('20000000-0000-0000-0000-000000000003','10000000-0000-0000-0000-000000000002','201');
++insert into public.user_communities values
++('00000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001'),
++('00000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000001'),
++('00000000-0000-0000-0000-000000000003','10000000-0000-0000-0000-000000000001'),
++('00000000-0000-0000-0000-000000000004','10000000-0000-0000-0000-000000000002');
++insert into public.user_departments values
++('00000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001',true),
++('00000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000002',true);
++insert into storage.objects values('feedback-images','legacy.jpg','00000000-0000-0000-0000-000000000001'),('other','public.jpg',null);
++insert into public.feedback(id,user_id,community_id,department_id,type,message,image_url)
++values('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','reclamo','Existing private report','legacy.jpg');
++
++\ir ../supabase/migrations/20261230135344_complaint_book_security.sql
++
++do $$ begin
++ if (select public from storage.buckets where id='feedback-images') then raise exception 'bucket still public'; end if;
++ if exists(select 1 from public.feedback where folio is null or category <> 'otros') then raise exception 'legacy folio/category missing'; end if;
++end $$;
++
++set role authenticated;
++set request.jwt.claim.sub='00000000-0000-0000-0000-000000000002';
++do $$ begin
++ if exists(select 1 from public.feedback) then raise exception 'neighbor can read complaint'; end if;
++ if exists(select 1 from public.get_feedback_detailed()) then raise exception 'neighbor can read legacy RPC'; end if;
++ if exists(select 1 from storage.objects where bucket_id='feedback-images') then raise exception 'neighbor can read private image'; end if;
++ if not exists(select 1 from storage.objects where bucket_id='other') then raise exception 'unrelated bucket blocked'; end if;
++ begin
++   insert into public.feedback(user_id,community_id,department_id,type,message) values(auth.uid(),'10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','reclamo','Cannot use another unit');
++   raise exception 'wrong unit accepted';
++ exception when insufficient_privilege then null; end;
++ begin
++   insert into public.feedback(user_id,community_id,department_id,type,message,image_url) values(auth.uid(),'10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000002','reclamo','Cannot attach another photo','legacy.jpg');
++   raise exception 'foreign image accepted';
++ exception when insufficient_privilege then null; end;
++end $$;
++
++set request.jwt.claim.sub='00000000-0000-0000-0000-000000000001';
++insert into storage.objects values('feedback-images','my-new.jpg',auth.uid()::text);
++insert into public.feedback(user_id,community_id,department_id,type,message,image_url,category)
++values(auth.uid(),'10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','sugerencia','A valid new report','my-new.jpg','aseo');
++do $$ declare n int; begin
++ if (select count(*) from public.feedback) <> 2 then raise exception 'owner read/insert failed'; end if;
++ update public.feedback set status='en_revision'; get diagnostics n=row_count;
++ if n<>0 then raise exception 'owner changed status'; end if;
++ delete from storage.objects where name='my-new.jpg'; get diagnostics n=row_count;
++ if n<>0 then raise exception 'owner deleted linked image'; end if;
++end $$;
++
++set request.jwt.claim.sub='00000000-0000-0000-0000-000000000004';
++do $$ begin
++ if exists(select 1 from public.feedback) then raise exception 'other staff can read complaint'; end if;
++end $$;
++
++set request.jwt.claim.sub='00000000-0000-0000-0000-000000000003';
++do $$ begin
++ if (select count(*) from public.feedback)<>2 then raise exception 'staff cannot read scoped complaints'; end if;
++ if not exists(select 1 from storage.objects where name='legacy.jpg') then raise exception 'staff cannot read legacy attachment'; end if;
++ begin
++   update public.feedback set message='Rewrite report';
++   raise exception 'staff rewrote report';
++ exception when insufficient_privilege then null; end;
++end $$;
++update public.feedback set status='en_revision';
++update public.feedback set status='resuelto',resolution_notes='Reviewed and resolved.';
++do $$ begin
++ if exists(select 1 from public.feedback where status<>'resuelto' or resolved_by<>auth.uid() or resolved_at is null) then raise exception 'resolution audit missing'; end if;
++end $$;
++reset role;
++set role anon;
++set request.jwt.claim.sub='';
++do $$ begin
++ if exists(select 1 from storage.objects where bucket_id='feedback-images') then raise exception 'anonymous private read'; end if;
++ if not exists(select 1 from storage.objects where bucket_id='other') then raise exception 'unrelated bucket changed'; end if;
++end $$;
++reset role;
++\echo 'Complaint book security assertions passed'

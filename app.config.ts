@@ -51,7 +51,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     ...config,
     name: "Visitme",
     slug: "visitme-app",
-    version: "1.62.0",
+    version: "1.63.0",
     orientation: "portrait",
     icon: "./assets/images/icon.png",
     // Compatibilidad con notificaciones antiguas; visitmeapp es el scheme canónico.
@@ -96,7 +96,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       edgeToEdgeEnabled: true,
       predictiveBackGestureEnabled: false,
       package: "cl.visitme.app",
-      versionCode: 57,
+      versionCode: 58,
       permissions: ["android.permission.RECORD_AUDIO"],
     },
     web: {

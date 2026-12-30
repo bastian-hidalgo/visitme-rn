@@ -25,8 +25,10 @@ import { useVisitmeTheme } from "@/hooks/use-visitme-theme";
 import { useChatConversations } from "@/lib/chat/useChat";
 import getUrlImageFromStorage from "@/lib/getUrlImageFromStorage";
 import { supabase } from "@/lib/supabase";
-import { format, fromNow, fromServerDate, now } from "@/lib/time";
+import { format, fromNow, getTZ, now } from "@/lib/time";
+import { formatReservationDate, reservationDateKey, reservationDayLabel, reservationTodayKey } from "@/lib/reservation-date";
 import { useUser } from "@/providers/user-provider";
+import { formatTimeRange } from "@/utils/commonSpaceSchedule";
 import { BottomSheetModal } from "@gorhom/bottom-sheet";
 import { useIsFocused } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
@@ -39,6 +41,7 @@ import {
   Calendar,
   ChevronDown,
   MessageCircle,
+  NotebookPen,
   QrCode,
 } from "lucide-react-native";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -95,6 +98,9 @@ export default function ResidentDashboard() {
     loadingPackages,
     loadingReservations,
     loadingAlerts,
+    unreadFeedbackCount,
+    unreadFeedbackReplyCount,
+    openFeedbackPanel,
   } = useResidentContext();
 
   const isInitialLoading =
@@ -238,13 +244,13 @@ export default function ResidentDashboard() {
     [filteredPackages],
   );
 
+  const todayStr = reservationTodayKey(new Date(), getTZ());
   const nextReservation = useMemo(() => {
-    const todayStr = format(now(), "YYYY-MM-DD");
     const upcoming = filteredReservations
-      .filter((r) => isActiveReservation(r.status) && Boolean(r.date) && (r.date ?? "") >= todayStr)
-      .sort((a, b) => (a.date ?? "").localeCompare(b.date ?? ""));
+      .filter((r) => isActiveReservation(r.status) && reservationDateKey(r.date) >= todayStr)
+      .sort((a, b) => reservationDateKey(a.date).localeCompare(reservationDateKey(b.date)) || (a.start_time ?? "").localeCompare(b.start_time ?? ""));
     return upcoming[0] ?? null;
-  }, [filteredReservations]);
+  }, [filteredReservations, todayStr]);
 
   const latestSurvey = surveys[0] ?? null;
   const latestAlert = alerts[0] ?? null;
@@ -279,21 +285,15 @@ export default function ResidentDashboard() {
   }, [communityName, residentDepartments, selectedDepartmentId]);
 
   const todayLabel = useMemo(() => {
-    const raw = format(now(), "dddd D [de] MMMM");
+    const raw = formatReservationDate(todayStr, "dddd D [de] MMMM");
     return raw.charAt(0).toUpperCase() + raw.slice(1);
-  }, []);
+  }, [todayStr]);
 
   const nextReservationTimeLabel = useMemo(() => {
     if (!nextReservation) return "";
-    const todayStr = format(now(), "YYYY-MM-DD");
-    const dayPrefix =
-      nextReservation.date === todayStr
-        ? "Hoy"
-        : nextReservation.date
-          ? format(fromServerDate(nextReservation.date), "D MMM")
-          : "";
+    const dayPrefix = reservationDayLabel(nextReservation.date, todayStr);
     if (nextReservation.start_time && nextReservation.end_time) {
-      return `${dayPrefix} · ${nextReservation.start_time.slice(0, 5)} – ${nextReservation.end_time.slice(0, 5)}`;
+      return `${dayPrefix} · ${formatTimeRange(nextReservation.start_time, nextReservation.end_time)}`;
     }
     const blockText =
       nextReservation.block === "morning"
@@ -302,11 +302,34 @@ export default function ResidentDashboard() {
           ? "15:00 – 21:00"
           : "Todo el día";
     return `${dayPrefix} · ${blockText}`;
-  }, [nextReservation]);
-
-  const hasActivity = pendingPackages.length > 0 || Boolean(nextReservation);
+  }, [nextReservation, todayStr]);
 
   const narrativeSegments = useMemo<NarrativeSegment[]>(() => {
+    // Unread replies take precedence over the generic "everything is fine"
+    // greeting. The existing tokens still show parcels and reservations.
+    if (unreadFeedbackCount > 0) {
+      const replies = Math.min(unreadFeedbackReplyCount, unreadFeedbackCount);
+      const statusUpdates = unreadFeedbackCount - replies;
+      const segments: NarrativeSegment[] = [
+        { text: `Hola, ${firstName}.`, style: styles.narrativeStrong },
+        { text: "Tienes" },
+      ];
+      if (replies > 0) {
+        segments.push({
+          text: replies === 1 ? "una nueva respuesta" : `${replies} nuevas respuestas`,
+          style: styles.narrativeHighlight,
+        });
+      }
+      if (statusUpdates > 0) {
+        if (replies > 0) segments.push({ text: "y" });
+        segments.push({
+          text: statusUpdates === 1 ? "una solicitud actualizada" : `${statusUpdates} solicitudes actualizadas`,
+          style: styles.narrativeHighlight,
+        });
+      }
+      segments.push({ text: "en tu libro de reclamos." });
+      return segments;
+    }
     if (pendingPackages.length > 0 && nextReservation) {
       return [
         { text: `Hola, ${firstName}.`, style: styles.narrativeStrong },
@@ -315,7 +338,7 @@ export default function ResidentDashboard() {
           text: `${pendingPackages.length} ${pendingPackages.length === 1 ? "encomienda" : "encomiendas"}`,
           style: styles.narrativeHighlight,
         },
-        { text: "en portería y tu" },
+        { text: "en portería y tu próxima reserva:" },
         {
           text: `${nextReservation.common_space_name || "reserva"}.`,
           style: styles.narrativeStrong,
@@ -350,9 +373,9 @@ export default function ResidentDashboard() {
       { text: "al día", style: styles.narrativeItalic },
       { text: "— sin encomiendas ni reservas hoy." },
     ];
-  }, [firstName, nextReservation, pendingPackages.length]);
+  }, [firstName, nextReservation, pendingPackages.length, unreadFeedbackCount, unreadFeedbackReplyCount]);
 
-  const narrativeKey = `${narrativeRunId}-${pendingPackages.length}-${nextReservation?.id ?? "none"}-${firstName}`;
+  const narrativeKey = `${narrativeRunId}-${pendingPackages.length}-${nextReservation?.id ?? "none"}-${firstName}-${unreadFeedbackCount}-${unreadFeedbackReplyCount}`;
 
   const packageSheetProps = useMemo(() => {
     const p = selectedParcel;
@@ -503,7 +526,7 @@ export default function ResidentDashboard() {
 
                 <Pressable
                   onPress={() => setProfileOpen(true)}
-                  accessibilityLabel="Perfil y configuración"
+                  accessibilityLabel={unreadFeedbackCount > 0 ? `Perfil y configuración, ${unreadFeedbackCount} solicitudes con novedades` : "Perfil y configuración"}
                   style={({ pressed }) => [
                     styles.iconCircle,
                     styles.avatarCircle,
@@ -519,6 +542,7 @@ export default function ResidentDashboard() {
                     style={styles.avatarImg}
                     contentFit="cover"
                   />
+                  {unreadFeedbackCount > 0 && <View style={styles.unreadDot} />}
                 </Pressable>
               </View>
             </SmoothReveal>
@@ -542,6 +566,18 @@ export default function ResidentDashboard() {
           {/* Inline Tactile Status Tokens */}
           <SmoothReveal delay={2420} distance={8} duration={560}>
             <View style={styles.tokenStrip}>
+            {unreadFeedbackCount > 0 && (
+              <TactilePressable
+                onPress={openFeedbackPanel}
+                accessibilityRole="button"
+                accessibilityLabel="Ver novedades del libro de reclamos"
+                style={[styles.inlineToken, styles.inlineTokenYellow, styles.feedbackToken]}
+              >
+                <NotebookPen size={16} color={VisitmePalette.yellowInk} strokeWidth={2.2} />
+                <Text style={styles.inlineTokenYellowText}>Ver libro de reclamos</Text>
+                <ArrowUpRight size={14} color={VisitmePalette.yellowInk} />
+              </TactilePressable>
+            )}
             {pendingPackages.length > 0 ? (
               <Pressable
                 onPress={() => router.navigate("/(tabs)/packages")}
@@ -557,7 +593,7 @@ export default function ResidentDashboard() {
                   {pendingPackages.length === 1 ? "encomienda" : "encomiendas"}
                 </Text>
               </Pressable>
-            ) : (
+            ) : unreadFeedbackCount === 0 ? (
               <View style={[styles.inlineToken, styles.inlineTokenYellow]}>
                 <View style={styles.conciergeCircle}>
                   <Image
@@ -571,7 +607,7 @@ export default function ResidentDashboard() {
                   Conserjería al día
                 </Text>
               </View>
-            )}
+            ) : null}
 
             {nextReservation && (
               <Pressable
@@ -1069,6 +1105,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     maxWidth: "100%",
   },
+  feedbackToken: { minHeight: 38, paddingHorizontal: 10 },
   inlineTokenYellow: {
     backgroundColor: VisitmePalette.yellow,
     borderColor: "transparent",

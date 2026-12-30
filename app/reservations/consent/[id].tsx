@@ -7,6 +7,7 @@ import { VisitmeFonts, VisitmePalette } from "@/constants/theme";
 import { useVisitmeTheme } from "@/hooks/use-visitme-theme";
 import { supabase } from "@/lib/supabase";
 import { format } from "@/lib/time";
+import { formatReservationDate } from "@/lib/reservation-date";
 import * as Haptics from "expo-haptics";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
@@ -153,7 +154,7 @@ export default function ConsentSignatureScreen() {
               <View style={styles.heroBadge}>
                 <VisitmeLockMark size={16} />
                 <Text style={styles.heroBadgeText}>
-                  {format(reservation.date, "DD/MM/YYYY")}
+                  {formatReservationDate(reservation.date)}
                 </Text>
               </View>
               <View style={{ width: 38 }} />

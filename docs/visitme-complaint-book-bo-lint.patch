@@ -1,0 +1,152 @@
+--- a/components/resident/sidepanels/FeedbackPanel.tsx
++++ b/components/resident/sidepanels/FeedbackPanel.tsx
+@@ -8,6 +8,7 @@
+ import { format } from '@/lib/time'
+ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
+ import { ArrowLeft, BookOpen, Plus, X } from 'lucide-react'
++import Image from 'next/image'
+ import { useCallback, useEffect, useRef, useState } from 'react'
+ import toast from 'react-hot-toast'
+ 
+@@ -28,8 +29,9 @@
+   const [more,setMore]=useState(false)
+   const [mode,setMode]=useState<'history'|'form'|'detail'>('history')
+   const [selected,setSelected]=useState<Feedback|null>(null)
+-  const [selectedImage,setSelectedImage]=useState<string|null>(null)
+-  const [imageError,setImageError]=useState(false)
++  const [signedEvidence,setSignedEvidence]=useState<{path:string;url:string|null;error:boolean}|null>(null)
++  const selectedImage=signedEvidence?.path===selected?.image_url?signedEvidence?.url:null
++  const imageError=signedEvidence?.path===selected?.image_url&&signedEvidence?.error
+   const [type,setType]=useState<'reclamo'|'sugerencia'>('reclamo')
+   const [category,setCategory]=useState('otros')
+   const [unit,setUnit]=useState('')
+@@ -37,6 +39,7 @@
+   const [file,setFile]=useState<File|null>(null)
+   const [error,setError]=useState('')
+   const [saving,setSaving]=useState(false)
++  const [hasPendingAttempt,setHasPendingAttempt]=useState(false)
+   const attempt=useRef<{id:string;path:string|null;uploaded:boolean}|null>(null)
+   const busy=useRef(false)
+   const request=useRef(0)
+@@ -51,11 +54,17 @@
+       setRows(old=>offset?[...old,...items.filter(item=>!old.some(row=>row.id===item.id))]:items);setMore((data?.length??0)>25);setPage(offset+items.length)
+     }catch{if(version===request.current)setReadError(true)}finally{if(version===request.current)setLoading(false)}
+   },[id,communityId])
+-  useEffect(()=>{if(open){void load();setMode('history')}return()=>{request.current++}},[open,load])
++  const invalidate=useCallback(()=>{request.current++},[])
+   useEffect(()=>{
+-    setSelectedImage(null);setImageError(false);if(mode!=='detail'||!selected?.image_url)return
++    if(!open)return
++    const frame=requestAnimationFrame(()=>{void load()})
++    return()=>{cancelAnimationFrame(frame);invalidate()}
++  },[open,load,invalidate])
++  useEffect(()=>{
++    if(mode!=='detail'||!selected?.image_url)return
+     let live=true
+-    void supabase.storage.from('feedback-images').createSignedUrl(selected.image_url,300).then(({data,error})=>{if(live){if(error||!data)setImageError(true);else setSelectedImage(data.signedUrl)}})
++    const path=selected.image_url
++    void supabase.storage.from('feedback-images').createSignedUrl(path,300).then(({data,error})=>{if(live)setSignedEvidence({path,url:data?.signedUrl??null,error:!!error||!data})},()=>{if(live)setSignedEvidence({path,url:null,error:true})})
+     return()=>{live=false}
+   },[selected,mode])
+   const start=()=>{setUnit(previous=>units.some(u=>u.department_id===previous)?previous:units.length===1?units[0].department_id:'');setMode('form')}
+@@ -65,7 +74,7 @@
+     if(message.trim().length<10||message.trim().length>1000){setError('Escribe entre 10 y 1000 caracteres.');return}
+     busy.current=true;setSaving(true);setError('')
+     try{
+-      if(!attempt.current)attempt.current={id:crypto.randomUUID(),path:file?`${id}/${crypto.randomUUID()}.webp`:null,uploaded:false}
++      if(!attempt.current){attempt.current={id:crypto.randomUUID(),path:file?`${id}/${crypto.randomUUID()}.webp`:null,uploaded:false};setHasPendingAttempt(true)}
+       const pending=attempt.current
+       const {data:existing,error:lookupError}=await supabase.from('feedback').select('*').eq('id',pending.id).eq('community_id',communityId).eq('user_id',id).maybeSingle()
+       if(lookupError)throw lookupError
+@@ -81,25 +90,25 @@
+         if(error)throw error
+         saved=data
+       }
+-      setSelected(saved);setMode('detail');setMessage('');setFile(null);setCategory('otros');setType('reclamo');attempt.current=null;void load();toast.success(`Solicitud ${folio(saved)} registrada`)
++      setSelected(saved);setMode('detail');setMessage('');setFile(null);setCategory('otros');setType('reclamo');attempt.current=null;setHasPendingAttempt(false);void load();toast.success(`Solicitud ${folio(saved)} registrada`)
+     }catch{setError('No pudimos confirmar el envío. Reintenta sin crear otra solicitud.')}finally{busy.current=false;setSaving(false)}
+   }
+   const discard=()=>{
+     if(attempt.current?.path)void supabase.storage.from('feedback-images').remove([attempt.current.path])
+-    setMessage('');setFile(null);attempt.current=null;setError('');setMode('history');void load()
++    setMessage('');setFile(null);attempt.current=null;setHasPendingAttempt(false);setError('');setMode('history');void load()
+   }
+   return <AnimatePresence>{open&&<motion.aside role="dialog" aria-modal="true" aria-label="Libro de reclamos" className="fixed inset-y-0 right-0 z-50 w-full max-w-md overflow-y-auto bg-base-100 shadow-2xl p-5 space-y-5" initial={{x:reduce?0:'100%',opacity:0}} animate={{x:0,opacity:1}} exit={{x:reduce?0:'100%',opacity:0}} transition={{duration:reduce?0.12:0.23,ease:[0.23,1,0.32,1]}}>
+-    <header className="flex items-center gap-3">{mode!=='history'&&<button className="btn btn-circle btn-ghost btn-sm" aria-label="Volver al historial" disabled={saving} onClick={()=>{setMode('history');void load()}}><ArrowLeft size={18}/></button>}<div className="flex-1"><h2 className="text-xl font-bold">{mode==='history'?'Libro de reclamos':mode==='form'?'Nueva solicitud':'Detalle de solicitud'}</h2><p className="text-sm text-base-content/60">{communityName}</p></div><button className="btn btn-circle btn-ghost btn-sm" aria-label="Cerrar" disabled={saving} onClick={close}><X size={20}/></button></header>
++    <header className="flex items-center gap-3">{mode!=='history'&&<button className="btn btn-circle btn-ghost btn-sm" aria-label="Volver al historial" disabled={saving} onClick={()=>{setMode('history');void load()}}><ArrowLeft size={18}/></button>}<div className="flex-1"><h2 className="text-xl font-bold">{mode==='history'?'Libro de reclamos':mode==='form'?'Nueva solicitud':'Detalle de solicitud'}</h2><p className="text-sm text-base-content/60">{communityName}</p></div><button className="btn btn-circle btn-ghost btn-sm" aria-label="Cerrar" disabled={saving} onClick={()=>{setMode('history');close()}}><X size={20}/></button></header>
+     {mode==='history'&&<><section className="rounded-2xl bg-primary text-primary-content p-5 space-y-3"><BookOpen size={26}/><h3 className="text-lg font-bold">Tu voz en la comunidad</h3><p className="text-sm">Envía reclamos y sugerencias y consulta su seguimiento.</p><button className="btn btn-block rounded-full" onClick={start}><Plus size={18}/> Nueva solicitud</button></section><div className="flex items-center justify-between"><h3 className="font-bold">Mis solicitudes</h3><button className="btn btn-ghost btn-sm" onClick={()=>void load()} disabled={loading}>Actualizar</button></div>{readError&&<p className="text-error text-sm">No pudimos cargar el historial.</p>}{loading&&!rows.length&&<div className="skeleton h-24 w-full"/>}{!loading&&!readError&&!rows.length&&<p className="text-base-content/60">Aún no tienes solicitudes.</p>}{rows.map(row=><button key={row.id} onClick={()=>{setSelected(row);setMode('detail')}} className="w-full text-left rounded-2xl border border-base-300 p-4 hover:bg-base-200 transition-colors space-y-2"><div className="flex justify-between gap-2 text-xs"><span>{folio(row)} · {typeLabel(row.type)}</span><span className="badge badge-outline">{statusLabel(row.status)}</span></div><p className="font-semibold line-clamp-2">{row.message}</p><p className="text-xs text-base-content/60">{row.created_at?format(row.created_at,'DD/MM/YYYY'):'—'}</p></button>)}{more&&<button className="btn btn-block btn-ghost" disabled={loading} onClick={()=>void load(page)}>Ver más</button>}</>}
+-    {mode==='form'&&<><p className="text-sm text-base-content/60">Para emergencias, contacta directamente a conserjería.</p>{attempt.current?<div className="rounded-xl bg-base-200 p-4 space-y-2"><p className="font-semibold">Envío pendiente de confirmación</p><p>{message}</p></div>:<>
++    {mode==='form'&&<><p className="text-sm text-base-content/60">Para emergencias, contacta directamente a conserjería.</p>{hasPendingAttempt?<div className="rounded-xl bg-base-200 p-4 space-y-2"><p className="font-semibold">Envío pendiente de confirmación</p><p>{message}</p></div>:<>
+       <div className="join w-full">{(['reclamo','sugerencia'] as const).map(value=><button key={value} className={`btn join-item flex-1 ${type===value?'btn-primary':'btn-outline'}`} aria-pressed={type===value} onClick={()=>setType(value)}>{typeLabel(value)}</button>)}</div>
+       <h3 className="font-medium">Unidad</h3><div className="flex flex-wrap gap-2">{units.map(item=><button key={item.department_id} aria-pressed={unit===item.department_id} className={`btn btn-sm rounded-full ${unit===item.department_id?'btn-primary':'btn-outline'}`} onClick={()=>setUnit(item.department_id)}>Unidad {item.department}</button>)}</div>
+       {!units.length&&<p className="text-sm text-error">No hay unidades asociadas.</p>}
+       <h3 className="font-medium">Categoría</h3><div className="flex flex-wrap gap-2">{Object.entries(categories).map(([key,label])=><button key={key} aria-pressed={category===key} className={`btn btn-sm rounded-full ${category===key?'btn-primary':'btn-outline'}`} onClick={()=>setCategory(key)}>{label}</button>)}</div>
+       <label htmlFor="complaint-message" className="font-medium">Descripción</label><textarea id="complaint-message" className="textarea textarea-bordered w-full rounded-xl min-h-32" value={message} onChange={e=>setMessage(e.target.value)} maxLength={1000} placeholder="Describe lo ocurrido…"/><div className="text-xs text-base-content/60">{message.trim().length}/1000</div>
+       <label className="btn btn-outline btn-block rounded-xl cursor-pointer">{file?file.name:'Adjuntar imagen (opcional)'}<input type="file" accept="image/*" className="sr-only" onChange={e=>{const next=e.target.files?.[0];if(next&&next.type.startsWith('image/')&&next.size<=8*1024*1024){setFile(next);setError('')}else if(next)setError('Selecciona una imagen de hasta 8 MB.')}}/></label>{file&&<button className="btn btn-ghost btn-sm" onClick={()=>setFile(null)}>Quitar imagen</button>}
+-    </>}{error&&<p role="alert" className="text-error text-sm">{error}</p>}<button className="btn btn-primary btn-block rounded-full" disabled={saving||!unit} onClick={()=>void submit()}>{saving?'Registrando…':attempt.current?'Reintentar envío':'Registrar solicitud'}</button><button className="btn btn-ghost btn-block" disabled={saving} onClick={discard}>Descartar borrador</button></>}
+-    {mode==='detail'&&selected&&<section className="rounded-2xl border border-base-300 p-4 space-y-4"><div className="flex justify-between gap-2"><span className="font-semibold">{folio(selected)} · {typeLabel(selected.type)}</span><span className="badge badge-outline">{statusLabel(selected.status)}</span></div><p className="text-sm text-base-content/60">{categories[selected.category]??'Otros'} · {selected.created_at?format(selected.created_at,'DD/MM/YYYY HH:mm'):'—'}</p><p className="whitespace-pre-wrap">{selected.message}</p>{selected.image_url&&(imageError?<p className="text-sm">No pudimos mostrar el adjunto.</p>:selectedImage?<img src={selectedImage} className="rounded-xl max-h-64 w-full object-contain" alt="Evidencia adjunta"/>:<div className="skeleton h-32"/>)}
++    </>}{error&&<p role="alert" className="text-error text-sm">{error}</p>}<button className="btn btn-primary btn-block rounded-full" disabled={saving||!unit} onClick={()=>void submit()}>{saving?'Registrando…':hasPendingAttempt?'Reintentar envío':'Registrar solicitud'}</button><button className="btn btn-ghost btn-block" disabled={saving} onClick={discard}>Descartar borrador</button></>}
++    {mode==='detail'&&selected&&<section className="rounded-2xl border border-base-300 p-4 space-y-4"><div className="flex justify-between gap-2"><span className="font-semibold">{folio(selected)} · {typeLabel(selected.type)}</span><span className="badge badge-outline">{statusLabel(selected.status)}</span></div><p className="text-sm text-base-content/60">{categories[selected.category]??'Otros'} · {selected.created_at?format(selected.created_at,'DD/MM/YYYY HH:mm'):'—'}</p><p className="whitespace-pre-wrap">{selected.message}</p>{selected.image_url&&(imageError?<p className="text-sm">No pudimos mostrar el adjunto.</p>:selectedImage?<Image unoptimized src={selectedImage} width={800} height={600} className="rounded-xl max-h-64 w-full object-contain" alt="Evidencia adjunta" onError={()=>{if(selected.image_url)setSignedEvidence({path:selected.image_url,url:null,error:true})}}/>:<div className="skeleton h-32"/>)}
+       <div className="rounded-xl bg-base-200 p-4 space-y-2"><h3 className="font-bold">Respuesta de administración</h3><p className="whitespace-pre-wrap text-sm">{selected.resolution_notes??'Todavía no hay una respuesta.'}</p>{selected.resolved_at&&<p className="text-xs">{format(selected.resolved_at,'DD/MM/YYYY HH:mm')}</p>}</div>
+     </section>}
+   </motion.aside>}</AnimatePresence>
+--- a/app/c/[community]/concierge/feedbacks/[id]/page.tsx
++++ b/app/c/[community]/concierge/feedbacks/[id]/page.tsx
+@@ -6,6 +6,7 @@
+ import { categories, folio, statusLabel, typeLabel, type Feedback } from '@/lib/complaint-book'
+ import { ArrowLeft, CheckCircle2, Clock, MessageSquare } from 'lucide-react'
+ import Link from 'next/link'
++import Image from 'next/image'
+ import { useParams } from 'next/navigation'
+ import { useEffect, useRef, useState } from 'react'
+ import toast from 'react-hot-toast'
+@@ -23,8 +24,9 @@
+   const [name,setName] = useState('Residente')
+   const [unit,setUnit] = useState('—')
+   const [notes,setNotes] = useState('')
+-  const [image,setImage] = useState<string|null>(null)
+-  const [imageError,setImageError] = useState(false)
++  const [signedEvidence,setSignedEvidence] = useState<{path:string;url:string|null;error:boolean}|null>(null)
++  const image=signedEvidence?.path===row?.image_url?signedEvidence?.url:null
++  const imageError=signedEvidence?.path===row?.image_url&&signedEvidence?.error
+   const [saving,setSaving] = useState(false)
+   const [version,setVersion] = useState(0)
+   const inFlight=useRef(false)
+@@ -47,12 +49,12 @@
+   },[id,communityId,version])
+ 
+   useEffect(()=>{
+-    setImage(null);setImageError(false)
+     if(!row?.image_url)return
+     let live=true
+-    void supabase.storage.from('feedback-images').createSignedUrl(row.image_url,300).then(({data,error})=>{
+-      if(live){if(error||!data)setImageError(true);else setImage(data.signedUrl)}
+-    })
++    const path=row.image_url
++    void supabase.storage.from('feedback-images').createSignedUrl(path,300).then(({data,error})=>{
++      if(live)setSignedEvidence({path,url:data?.signedUrl??null,error:!!error||!data})
++    },()=>{if(live)setSignedEvidence({path,url:null,error:true})})
+     return()=>{live=false}
+   },[row?.image_url])
+ 
+@@ -83,7 +85,7 @@
+         <header className="flex flex-wrap justify-between items-start gap-3"><div><p className="text-sm text-base-content/60">{typeLabel(row.type)} · {folio(row)}</p><h1 className="text-2xl font-bold">{categories[row.category]??'Otros'}</h1></div><span className={`badge ${row.status==='resuelto'?'badge-success':row.status==='en_revision'?'badge-info':'badge-warning'}`}>{statusLabel(row.status)}</span></header>
+         <dl className="grid grid-cols-2 gap-4 rounded-xl bg-base-200/60 p-4 text-sm"><div><dt className="text-base-content/60">Residente</dt><dd className="font-semibold">{name}</dd></div><div><dt className="text-base-content/60">Unidad</dt><dd className="font-semibold">{unit}</dd></div><div><dt className="text-base-content/60">Ingresado</dt><dd>{row.created_at?format(row.created_at,'DD/MM/YYYY HH:mm'):'—'}</dd></div></dl>
+         <div><h2 className="font-semibold mb-2">Descripción</h2><p className="whitespace-pre-wrap break-words leading-relaxed">{row.message}</p></div>
+-        {row.image_url&&<div><h2 className="font-semibold mb-2">Evidencia adjunta</h2>{imageError?<p className="text-sm text-base-content/60">No pudimos mostrar la imagen.</p>:image?<a href={image} target="_blank" rel="noreferrer"><img src={image} alt="Evidencia de la solicitud" className="max-h-80 max-w-full rounded-xl object-contain"/></a>:<div className="skeleton h-32 w-full"/>}</div>}
++        {row.image_url&&<div><h2 className="font-semibold mb-2">Evidencia adjunta</h2>{imageError?<p className="text-sm text-base-content/60">No pudimos mostrar la imagen.</p>:image?<a href={image} target="_blank" rel="noreferrer"><Image unoptimized src={image} width={800} height={600} alt="Evidencia de la solicitud" className="max-h-80 w-auto max-w-full rounded-xl object-contain" onError={()=>{if(row.image_url)setSignedEvidence({path:row.image_url,url:null,error:true})}}/></a>:<div className="skeleton h-32 w-full"/>}</div>}
+       </section>
+       <section className="rounded-2xl border border-base-300 bg-base-100 p-6 space-y-4">
+         <h2 className="font-bold text-lg flex items-center gap-2"><MessageSquare size={20}/> Gestión y respuesta</h2>
+--- a/app/c/[community]/concierge/feedbacks/page.tsx
++++ b/app/c/[community]/concierge/feedbacks/page.tsx
+@@ -33,8 +33,8 @@
+   useEffect(() => {
+     if (!communityId) return
+     let cancelled = false
+-    setLoading(true); setError(false)
+     const fetchRows = async () => {
++      setLoading(true); setError(false)
+       let query = supabase.from('feedback').select('*', {count:'exact'}).eq('community_id', communityId)
+       if (status !== 'all') query = query.eq('status', status)
+       if (type !== 'all') query = query.eq('type', type)

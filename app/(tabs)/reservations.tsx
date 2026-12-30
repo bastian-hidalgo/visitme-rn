@@ -14,7 +14,8 @@ import {
 } from "@/constants/theme";
 import { useVisitmeTheme } from "@/hooks/use-visitme-theme";
 import { supabase } from "@/lib/supabase";
-import { format, fromServerDate, now } from "@/lib/time";
+import { getTZ } from "@/lib/time";
+import { formatReservationDate, reservationDateKey, reservationTodayKey } from "@/lib/reservation-date";
 import type { Reservation } from "@/types/reservation";
 import {
   formatTimeRange,
@@ -77,21 +78,21 @@ export default function ReservationsTabScreen() {
     return reservations.filter((r) => r.department_id === selectedDepartmentId);
   }, [reservations, selectedDepartmentId]);
 
-  const todayStr = format(now(), "YYYY-MM-DD");
+  const todayStr = reservationTodayKey(new Date(), getTZ());
 
   const upcomingList = useMemo(
     () =>
       filteredByUnit
-        .filter((r) => isActiveStatus(r.status) && (r.date ?? "") >= todayStr)
-        .sort((a, b) => (a.date ?? "").localeCompare(b.date ?? "")),
+        .filter((r) => isActiveStatus(r.status) && reservationDateKey(r.date) >= todayStr)
+        .sort((a, b) => reservationDateKey(a.date).localeCompare(reservationDateKey(b.date))),
     [filteredByUnit, todayStr],
   );
 
   const historyList = useMemo(
     () =>
       filteredByUnit
-        .filter((r) => !isActiveStatus(r.status) || (r.date ?? "") < todayStr)
-        .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? "")),
+        .filter((r) => !isActiveStatus(r.status) || reservationDateKey(r.date) < todayStr)
+        .sort((a, b) => reservationDateKey(b.date).localeCompare(reservationDateKey(a.date))),
     [filteredByUnit, todayStr],
   );
 
@@ -147,7 +148,7 @@ export default function ReservationsTabScreen() {
         ink: VisitmePalette.danger,
       };
     }
-    if ((item.date ?? "") < todayStr || item.status === "expirado") {
+    if (reservationDateKey(item.date) < todayStr || item.status === "expirado") {
       return {
         label: "Finalizada",
         bg: theme.segmentedTrack,
@@ -320,7 +321,7 @@ export default function ReservationsTabScreen() {
             {activeList.map((item, idx) => {
               const badge = getBadge(item);
               const dateText = item.date
-                ? format(fromServerDate(item.date), "ddd D MMM")
+                ? formatReservationDate(item.date, "ddd D MMM")
                 : "";
               return (
                 <TactilePressable

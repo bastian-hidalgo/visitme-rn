@@ -1,5 +1,5 @@
 import { supabase } from '@/lib/supabase';
-import { format } from '@/lib/time';
+import { reservationDateKey } from '@/lib/reservation-date';
 import type { Reservation } from '@/types/reservation';
 import { useEffect, useState } from 'react';
 
@@ -21,14 +21,14 @@ export function useWeatherForReservations(
     }
 
     const loadWeather = async () => {
-      const valid = reservations.filter((r) => r.date && r.community_id)
+      const valid = reservations.filter((r) => reservationDateKey(r.date) && r.community_id)
 
       if (!valid.length) {
         setResult(reservations as ReservationWithWeather[])
         return
       }
 
-      const dates = [...new Set(valid.map((r) => format(r.date!, 'YYYY-MM-DD')))]
+      const dates = [...new Set(valid.map((r) => reservationDateKey(r.date)))]
       const communities = [...new Set(valid.map((r) => r.community_id!))]
 
       const { data: forecasts, error } = await supabase
@@ -44,7 +44,7 @@ export function useWeatherForReservations(
       }
 
       const enriched: ReservationWithWeather[] = reservations.map((res) => {
-        const date = res.date ? format(res.date, 'YYYY-MM-DD') : null
+        const date = res.date ? reservationDateKey(res.date) : null
         const match = forecasts?.find(
           (f) => f.date === date && f.community_id === res.community_id
         )

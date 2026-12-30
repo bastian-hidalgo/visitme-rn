@@ -1,3 +1,4 @@
+import { useFeedbackUpdates } from "@/hooks/use-feedback-updates";
 import { supabase } from "@/lib/supabase";
 import { formatDate, now, toServerUTC } from "@/lib/time";
 import { useUser } from "@/providers/user-provider";
@@ -25,6 +26,8 @@ export const ResidentProvider = ({
   children: React.ReactNode;
 }) => {
   const { communityId, id, loading: userLoading } = useUser();
+
+  const { unreadFeedbackCount, unreadFeedbackReplyCount, refreshFeedbackUpdates } = useFeedbackUpdates(id, communityId);
 
   // 🔹 Datos principales
   const [alerts, setAlerts] = useState<Alert[]>([]);
@@ -608,6 +611,7 @@ export const ResidentProvider = ({
         fetchVisits(),
         fetchPackages(),
         refreshSurveys(),
+        refreshFeedbackUpdates(),
       ]);
     } catch (error) {
       console.error("Error al refrescar datos del residente:", error);
@@ -620,6 +624,7 @@ export const ResidentProvider = ({
     fetchVisits,
     id,
     refreshSurveys,
+    refreshFeedbackUpdates,
   ]);
 
   const hasRefreshedForReservation = useRef(false);
@@ -679,6 +684,9 @@ export const ResidentProvider = ({
   // ✅ Contexto - memoizado para evitar re-renders masivos de consumidores
   const contextValue = useMemo(
     () => ({
+      unreadFeedbackCount,
+      unreadFeedbackReplyCount,
+      refreshFeedbackUpdates,
       // 🔹 Datos
       alerts,
       reservations,
@@ -743,6 +751,9 @@ export const ResidentProvider = ({
       setPendingReservationId: setPendingReservationIdMemoized,
     }),
     [
+      unreadFeedbackCount,
+      unreadFeedbackReplyCount,
+      refreshFeedbackUpdates,
       alerts,
       reservations,
       visits,

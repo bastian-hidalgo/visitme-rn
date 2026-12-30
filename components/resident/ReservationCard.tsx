@@ -14,7 +14,8 @@ import { MotiView } from "moti";
 import { useMemo } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
-import { fromServerDate } from "@/lib/time";
+import { getTZ } from "@/lib/time";
+import { formatReservationDate, reservationDateKey, reservationTodayKey } from "@/lib/reservation-date";
 import { formatReservationSchedule } from "@/lib/reservationSchedule";
 import type { ReservationWithWeather } from "@/lib/useWeatherForReservations";
 import { STUDY_THERAPY_CODE } from "@/utils/commonSpaceSchedule";
@@ -28,18 +29,15 @@ export default function ReservationCard({
   data,
   onPress,
 }: ReservationCardProps) {
-  const dateObj = fromServerDate(data.date);
-  const formattedDate = dateObj.format("DD [de] MMM");
+  const dateKey = reservationDateKey(data.date);
+  const formattedDate = formatReservationDate(dateKey, "DD [de] MMM");
   const title = data.common_space_name || "Espacio común";
   const timeBlock = formatReservationSchedule(data);
   const finalImageUrl =
     data.common_space_image_url ||
     "https://images.unsplash.com/photo-1505691938895-1758d7feb511";
 
-  const isPast = useMemo(
-    () => dateObj.isBefore(fromServerDate(new Date().toISOString()), "day"),
-    [dateObj],
-  );
+  const isPast = !!dateKey && dateKey < reservationTodayKey(new Date(), getTZ());
 
   const statusInfo = useMemo(() => {
     if (data.status === "cancelado") {

@@ -272,6 +272,11 @@ export function OneSignalProvider({ children }: PropsWithChildren) {
       ) {
         const parcelId = data.parcel_id || data.id;
         navigateToDeepLink("/(tabs)", { parcelId });
+      } else if (data.route === "feedback" || data.type === "feedback_status_changed") {
+        navigateToDeepLink("/(tabs)", {
+          complaintBook: "1",
+          ...(typeof data.community_id === "string" ? { complaintCommunity: data.community_id } : {}),
+        });
       } else if (data.route === "reservation") {
         const id = data.id || data.reservation_id;
         if (id) navigateToDeepLink("/reservations/[id]", { id });
