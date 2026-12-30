@@ -9,8 +9,13 @@ import {
 } from "@/constants/theme";
 import { useVisitmeTheme } from "@/hooks/use-visitme-theme";
 import getUrlImageFromStorage from "@/lib/getUrlImageFromStorage";
-import { fromServerDate, now } from "@/lib/time";
+import { getTZ } from "@/lib/time";
+import { formatReservationDate, reservationDateKey, reservationTodayKey } from "@/lib/reservation-date";
 import { type ReservationWithWeather } from "@/lib/useWeatherForReservations";
+import {
+  formatTimeRange,
+  STUDY_THERAPY_CODE,
+} from "@/utils/commonSpaceSchedule";
 import {
   BottomSheetBackdrop,
   BottomSheetFooter,
@@ -191,9 +196,10 @@ export const ReservationDetailSheet = forwardRef<
 
     if (!reservation) return null;
 
-    const dateObj = fromServerDate(reservation.date || now().format("YYYY-MM-DD"));
-    const isPast = dateObj.isBefore(now(), "day");
-    const isTodayReservation = dateObj.isToday();
+    const today = reservationTodayKey(new Date(), getTZ());
+    const dateKey = reservationDateKey(reservation.date);
+    const isPast = !!dateKey && dateKey < today;
+    const isTodayReservation = dateKey === today;
     const isCancelled = reservation.status === "cancelado";
 
     const statusBadge = isCancelled
@@ -204,12 +210,18 @@ export const ReservationDetailSheet = forwardRef<
 
     const timeRange =
       (reservation as any).start_time && (reservation as any).end_time
-        ? `${String((reservation as any).start_time).slice(0, 5)} – ${String((reservation as any).end_time).slice(0, 5)}`
+        ? formatTimeRange(
+            String((reservation as any).start_time),
+            String((reservation as any).end_time),
+          )
         : reservation.block === "morning"
-          ? "08:00 – 14:00"
+          ? "Mañana · 08:00 – 14:00"
           : reservation.block === "afternoon"
-            ? "15:00 – 21:00"
+            ? "Tarde · 15:00 – 21:00"
             : "Todo el día";
+
+    const isStudyTherapy =
+      (reservation as any).booking_type_code === STUDY_THERAPY_CODE;
 
     const weatherIcon = (() => {
       switch (reservation.weather) {
@@ -346,7 +358,7 @@ export const ReservationDetailSheet = forwardRef<
               >
                 <Calendar size={18} color={theme.tint} />
                 <Text style={[styles.infoTileVal, { color: theme.ink }]}>
-                  {dateObj.format("DD MMM")}
+                  {formatReservationDate(dateKey, "DD MMM")}
                 </Text>
                 <Text style={[styles.infoTileLbl, { color: theme.muted }]}>
                   Fecha
@@ -449,7 +461,26 @@ export const ReservationDetailSheet = forwardRef<
                 </Text>
               </View>
 
-              {isGraceUse && (
+              {isStudyTherapy && (
+                <View
+                  style={[
+                    styles.gracePill,
+                    { backgroundColor: "#d1fae5" },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.graceDot,
+                      { backgroundColor: "#065f46" },
+                    ]}
+                  />
+                  <Text style={[styles.graceText, { color: "#065f46" }]}>
+                    Estudio o terapia · Gratis
+                  </Text>
+                </View>
+              )}
+
+              {isGraceUse && !isStudyTherapy && (
                 <View
                   style={[
                     styles.gracePill,

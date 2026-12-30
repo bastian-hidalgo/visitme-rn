@@ -1,7 +1,7 @@
 {
   "name": "visitme-app",
   "main": "expo-router/entry",
-  "version": "1.59.2",
+  "version": "1.63.0",
   "scripts": {
     "env:local": "node scripts/set-env.js local",
     "env:prod": "node scripts/set-env.js prod",
@@ -37,6 +37,8 @@
   },
   "dependencies": {
     "@babel/runtime": "^7.26.0",
+    "@expo-google-fonts/fraunces": "^0.4.1",
+    "@expo-google-fonts/plus-jakarta-sans": "^0.4.2",
     "@expo/vector-icons": "^15.0.2",
     "@gorhom/bottom-sheet": "^5.2.6",
     "@react-native-async-storage/async-storage": "^1.23.1",
@@ -84,6 +86,7 @@
     "react-native-keyboard-aware-scroll-view": "^0.9.5",
     "react-native-modal": "^14.0.0-rc.1",
     "react-native-onesignal": "^5.2.13",
+    "react-native-qrcode-svg": "^6.3.58",
     "react-native-reanimated": "^4.1.3",
     "react-native-safe-area-context": "~5.6.0",
     "react-native-screens": "~4.16.0",

@@ -51,7 +51,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     ...config,
     name: "Visitme",
     slug: "visitme-app",
-    version: "1.59.2",
+    version: "1.63.0",
     orientation: "portrait",
     icon: "./assets/images/icon.png",
     // Compatibilidad con notificaciones antiguas; visitmeapp es el scheme canónico.
@@ -89,15 +89,14 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     android: {
       ...config.android,
       adaptiveIcon: {
-        backgroundColor: "#E6F4FE",
+        backgroundColor: "#a3c3f8",
         foregroundImage: "./assets/images/android-icon-foreground.png",
-        backgroundImage: "./assets/images/android-icon-background.png",
         monochromeImage: "./assets/images/android-icon-monochrome.png",
       },
       edgeToEdgeEnabled: true,
       predictiveBackGestureEnabled: false,
       package: "cl.visitme.app",
-      versionCode: 56,
+      versionCode: 58,
       permissions: ["android.permission.RECORD_AUDIO"],
     },
     web: {
@@ -124,23 +123,33 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       [
         "expo-splash-screen",
         {
-          image: "./assets/images/favicon.png",
+          image: "./assets/images/visitme-candado.png",
+          imageWidth: 160,
           resizeMode: "contain",
-          backgroundColor: "#4a6aac",
+          backgroundColor: "#a3c3f8",
           dark: {
-            image: "./assets/images/favicon.png",
-            backgroundColor: "#4a6aac",
+            image: "./assets/images/visitme-candado.png",
+            backgroundColor: "#a3c3f8",
           },
           ios: {
             enableFullScreenImage_legacy: true,
             image: "./assets/images/splash.png",
             resizeMode: "cover",
+            backgroundColor: "#a3c3f8",
+            dark: {
+              image: "./assets/images/splash.png",
+              backgroundColor: "#a3c3f8",
+            },
           },
           android: {
-            image: "./assets/images/favicon.png",
+            image: "./assets/images/visitme-candado.png",
+            imageWidth: 160,
             resizeMode: "contain",
-            backgroundColor: "#4a6aac",
-            enableLegacy: false,
+            backgroundColor: "#a3c3f8",
+            dark: {
+              image: "./assets/images/visitme-candado.png",
+              backgroundColor: "#a3c3f8",
+            },
           },
         },
       ],

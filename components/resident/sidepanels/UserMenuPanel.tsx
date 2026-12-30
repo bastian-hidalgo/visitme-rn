@@ -9,7 +9,7 @@ import {
   Building2,
   Calendar,
   FileText,
-  Lightbulb,
+  NotebookPen,
   LogOut,
   Shield,
   UserRound,
@@ -39,7 +39,7 @@ export default function UserMenuPanel({
   const router = useRouter();
   const { avatarUrl, communityName, communitySlug, id, logout, name } =
     useUser();
-  const { openFeedbackPanel } = useResidentContext();
+  const { openFeedbackPanel, unreadFeedbackCount } = useResidentContext();
   const [hasMultipleCommunities, setHasMultipleCommunities] = useState(false);
   const [activeItem, setActiveItem] = useState("home");
 
@@ -108,8 +108,8 @@ export default function UserMenuPanel({
     },
     {
       id: "feedback",
-      text: "Enviar comentario",
-      icon: <Lightbulb size={18} color="#fff" />,
+      text: "Libro de reclamos",
+      icon: <NotebookPen size={18} color="#fff" />,
       onPress: handleOpenFeedback,
     },
     ...(hasMultipleCommunities
@@ -176,6 +176,11 @@ export default function UserMenuPanel({
               >
                 <View style={styles.menuIcon}>{item.icon}</View>
                 <Text style={styles.menuText}>{item.text}</Text>
+                {item.id === "feedback" && unreadFeedbackCount > 0 && (
+                  <View style={{ backgroundColor: "#E65A3B", minWidth: 24, height: 24, borderRadius: 12, justifyContent: "center", alignItems: "center", paddingHorizontal: 5 }}>
+                    <Text style={{ color: "#fff", fontWeight: "700", fontSize: 12 }}>{unreadFeedbackCount > 99 ? "99+" : unreadFeedbackCount}</Text>
+                  </View>
+                )}
               </Pressable>
             ))}
           </View>

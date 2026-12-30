@@ -72,7 +72,7 @@ export default function ClientAuthCallbackScreen() {
       <Stack.Screen options={{ headerShown: false }} />
 
       <ImageBackground
-        source={require("@/assets/images/background.png")}
+        source={require("@/assets/images/splash.png")}
         style={styles.background}
         resizeMode="cover"
       >

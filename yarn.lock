@@ -6855,10 +6855,10 @@ react-native-onesignal@^5.2.13:
   dependencies:
     invariant "^2.2.4"
 
-react-native-qrcode-svg@^6.3.57:
-  version "6.3.57"
-  resolved "https://registry.yarnpkg.com/react-native-qrcode-svg/-/react-native-qrcode-svg-6.3.57.tgz#fda116e6f1465f085a71a0240b068de6aafd19ce"
-  integrity sha512-ECrlQNPddS3Pdv0MdYou+J+B2Uvmt+0HyKNfX28kbfxQnUnKWSonMIBS5lVofTxShYzB4U10snFaNfnZWstCOw==
+react-native-qrcode-svg@^6.3.58:
+  version "6.3.58"
+  resolved "https://registry.yarnpkg.com/react-native-qrcode-svg/-/react-native-qrcode-svg-6.3.58.tgz#8711de8d29a5561a20154483d4bea6f4eb9ec38c"
+  integrity sha512-3EFoCFK7kgMrr70EHLBwl8M5GYHDXyhrmKHDXGtaIsRCyuBL/CuOysBNQkYLcINy2JaR+lXExqyg0R+N1Oz7jA==
   dependencies:
     prop-types "^15.8.0"
     qrcode "^1.5.4"

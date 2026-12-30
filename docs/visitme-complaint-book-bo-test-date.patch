@@ -1,0 +1,11 @@
+--- a/lib/assistant/assistant.test.ts
++++ b/lib/assistant/assistant.test.ts
+@@ -373,7 +373,7 @@
+     const res = await createReservationSkill.execute(
+       {
+         space_name: 'Quincho Familiar junto al sendero hacia la piscina',
+-        date: '2026-12-10',
++        date: dayjs().add(1, 'day').format('YYYY-MM-DD'),
+         time_slot: 'tarde',
+         unit_number: '237',
+       },

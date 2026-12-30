@@ -26,8 +26,14 @@ import { AppProviders } from "@/providers/AppProviders";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ConsentGateModal } from "@/components/privacy/ConsentGateModal";
 import { useUser } from "@/providers/user-provider";
-import { AppState } from "react-native";
-import { useEffect } from "react";
+import {
+  Animated,
+  AppState,
+  Image,
+  Platform,
+  StyleSheet,
+} from "react-native";
+import { useEffect, useRef, useState } from "react";
 
 import { supabase } from "@/lib/supabase";
 import { useNotificationSound } from "@/components/resident/invitations/hooks/useNotificationSound";
@@ -80,10 +86,52 @@ function ChatForegroundNotificationListener({
   return null;
 }
 
+const ANDROID_SPLASH_ASSET = require("@/assets/images/splash.png");
+
+function AndroidSplashOverlay({ ready }: { ready: boolean }) {
+  const [visible, setVisible] = useState(true);
+  const [timedOut, setTimedOut] = useState(false);
+  const opacity = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    const timer = setTimeout(() => setTimedOut(true), 3000);
+    return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!ready && !timedOut) return;
+    Animated.timing(opacity, {
+      toValue: 0,
+      duration: 280,
+      useNativeDriver: true,
+    }).start(() => {
+      setVisible(false);
+    });
+  }, [ready, timedOut, opacity]);
+
+  if (!visible) return null;
+
+  return (
+    <Animated.View
+      pointerEvents={ready || timedOut ? "none" : "auto"}
+      style={[
+        StyleSheet.absoluteFill,
+        { backgroundColor: "#a3c3f8", opacity, zIndex: 9999 },
+      ]}
+    >
+      <Image
+        source={ANDROID_SPLASH_ASSET}
+        resizeMode="cover"
+        style={StyleSheet.absoluteFill}
+      />
+    </Animated.View>
+  );
+}
+
 function RootNavigation() {
   const colorScheme = useColorScheme();
   const pathname = usePathname();
-  useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     PlusJakartaSans_400Regular,
     PlusJakartaSans_500Medium,
     PlusJakartaSans_600SemiBold,
@@ -185,6 +233,11 @@ function RootNavigation() {
           onLogout={logout}
           onOpenPrivacyPolicy={() => undefined}
         />
+        {Platform.OS === "android" && (
+          <AndroidSplashOverlay
+            ready={(fontsLoaded || Boolean(fontError)) && !loading}
+          />
+        )}
       </ThemeProvider>
     </ResidentProvider>
   );

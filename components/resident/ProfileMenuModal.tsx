@@ -15,7 +15,7 @@ import {
   HeartPulse,
   Home,
   LogOut,
-  MessageSquarePlus,
+  NotebookPen,
   Shield,
   UserPen,
   X,
@@ -101,6 +101,7 @@ export function ProfileMenuModal({ visible, onClose }: Props) {
     selectedDepartmentId,
     setSelectedDepartmentId,
     openFeedbackPanel,
+    unreadFeedbackCount,
   } = useResidentContext();
 
   const navigateTo = (path: string) => {
@@ -152,9 +153,10 @@ export function ProfileMenuModal({ visible, onClose }: Props) {
       onPress: () => navigateTo("/choose-community"),
     },
     {
-      label: "Enviar comentario",
-      sub: "Ayúdanos a mejorar Visitme",
-      Icon: MessageSquarePlus,
+      label: "Libro de reclamos",
+      sub: unreadFeedbackCount > 0 ? (unreadFeedbackCount === 1 ? "1 solicitud con novedades" : `${unreadFeedbackCount} solicitudes con novedades`) : "Reclamos y sugerencias de tu comunidad",
+      unread: unreadFeedbackCount,
+      Icon: NotebookPen,
       onPress: () => {
         onClose();
         setTimeout(() => openFeedbackPanel(), 180);
@@ -320,6 +322,11 @@ export function ProfileMenuModal({ visible, onClose }: Props) {
                         {item.sub}
                       </Text>
                     </View>
+                    {!!item.unread && (
+                      <View style={{ backgroundColor: theme.coral, minWidth: 24, height: 24, borderRadius: 12, alignItems: "center", justifyContent: "center", paddingHorizontal: 5 }}>
+                        <Text style={{ color: "#FFFFFF", fontFamily: VisitmeFonts.bold, fontSize: 12 }}>{item.unread > 99 ? "99+" : item.unread}</Text>
+                      </View>
+                    )}
                     <ChevronRight size={17} color={theme.muted} />
                   </Pressable>
                 );

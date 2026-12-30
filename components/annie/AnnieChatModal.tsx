@@ -21,7 +21,9 @@ import {
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Animated,
   BackHandler,
+  Easing,
   Keyboard,
   KeyboardAvoidingView,
   type KeyboardEvent,
@@ -83,6 +85,52 @@ export function AnnieChatModal({
   const [draft, setDraft] = useState("");
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [androidKeyboardOffset, setAndroidKeyboardOffset] = useState(0);
+  const [rendered, setRendered] = useState(visible);
+
+  if (visible && !rendered) {
+    setRendered(true);
+  }
+
+  const progress = useRef(new Animated.Value(visible ? 1 : 0)).current;
+  const transitionAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  const prevVisibleRef = useRef(visible);
+
+  useEffect(() => {
+    if (prevVisibleRef.current === visible) return;
+    prevVisibleRef.current = visible;
+
+    transitionAnimRef.current?.stop();
+
+    if (visible) {
+      const openAnim = Animated.timing(progress, {
+        toValue: 1,
+        duration: 320,
+        easing: Easing.bezier(0.22, 1, 0.36, 1),
+        useNativeDriver: true,
+      });
+      transitionAnimRef.current = openAnim;
+      openAnim.start();
+    } else {
+      const closeAnim = Animated.timing(progress, {
+        toValue: 0,
+        duration: 240,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      });
+      transitionAnimRef.current = closeAnim;
+      closeAnim.start(({ finished }) => {
+        if (finished) {
+          setRendered(false);
+        }
+      });
+    }
+  }, [visible, progress]);
+
+  useEffect(() => {
+    return () => {
+      transitionAnimRef.current?.stop();
+    };
+  }, []);
 
   const scrollToBottom = useCallback((animated = true) => {
     requestAnimationFrame(() => {
@@ -226,24 +274,36 @@ export function AnnieChatModal({
     ? insets.top + 28
     : Math.max(insets.top + 44, Math.round(windowHeight * 0.11));
 
-  if (Platform.OS === "android" && !visible) {
+  if (!rendered) {
     return null;
   }
 
+  const sheetOffscreenY = Math.max(windowHeight, 640);
+  const sheetTranslateY = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [sheetOffscreenY, 0],
+  });
+
   const sheetContent = (
     <>
+      <Animated.View
+        pointerEvents="none"
+        style={[styles.backdropDim, { opacity: progress }]}
+      />
+
       <Pressable
         style={{ height: topSpacerHeight, width: "100%" }}
         onPress={handleClose}
         accessibilityLabel="Cerrar chat de Annie"
       />
 
-      <View
+      <Animated.View
         style={[
           styles.sheet,
           {
             backgroundColor: theme.background,
             borderColor: theme.line,
+            transform: [{ translateY: sheetTranslateY }],
           },
         ]}
       >
@@ -656,13 +716,16 @@ export function AnnieChatModal({
                 </Text>
               )}
             </View>
-          </View>
+          </Animated.View>
     </>
   );
 
   if (Platform.OS === "android") {
     return (
-      <View style={styles.androidOverlay} pointerEvents="box-none">
+      <View
+        style={styles.androidOverlay}
+        pointerEvents={visible ? "box-none" : "none"}
+      >
         <View
           onLayout={handleBackdropLayout}
           style={[
@@ -680,9 +743,9 @@ export function AnnieChatModal({
 
   return (
     <Modal
-      visible={visible}
+      visible={rendered}
       transparent
-      animationType="slide"
+      animationType="none"
       statusBarTranslucent
       onRequestClose={handleClose}
     >
@@ -701,6 +764,10 @@ const styles = StyleSheet.create({
   },
   backdrop: {
     flex: 1,
+    backgroundColor: "transparent",
+  },
+  backdropDim: {
+    ...StyleSheet.absoluteFillObject,
     backgroundColor: "rgba(7, 18, 38, 0.52)",
   },
   sheet: {

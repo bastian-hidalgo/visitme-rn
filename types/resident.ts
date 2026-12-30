@@ -4,6 +4,10 @@ import type { Reservation } from './reservation'
 import type { Database } from './supabase'
 
 export interface ResidentContextType {
+  unreadFeedbackCount: number
+  unreadFeedbackReplyCount: number
+  refreshFeedbackUpdates: () => Promise<void>
+
   // 🔹 Datos principales
   alerts: Alert[]
   reservations: Reservation[]
